@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-obsidian-bg: #0B0C0E;
+  --color-obsidian-surface: #131518;
+  --color-obsidian-high: #1B1E23;
+  --color-obsidian-highest: #23272F;
+  --color-hairline: #242830;
+  --color-outline: #2A2E37;
+
+  --color-signal-cyan: #38BDF8;
+  --color-signal-emerald: #22C55E;
+  --color-signal-amber: #F59E0B;
+  --color-signal-azure: #60A5FA;
+  --color-signal-crimson: #EF4444;
+
+  --color-ink-light: #F3F4F6;
+  --color-ink-muted: #9CA3AF;
+  --color-ink-subtle: #6B7280;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0B0C0E;
+    color: #F3F4F6;
+    font-family: var(--font-sans);
+    letter-spacing: 0.005em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle Swiss Carbon scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0C0E;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #242830;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #353B47;
+}

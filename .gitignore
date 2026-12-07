@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+rust/target/
+extension/wasm/
+*.zip
+.aistudio/
+.DS_Store
+*.log
+.env*
+!.env.example
+

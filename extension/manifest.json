@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "SwiftTunnel Browser — Lite NordVPN & Focus Router",
+  "short_name": "SwiftTunnel",
+  "version": "2.3.0",
+  "description": "Ultra-lightweight NordVPN API browser extension with per-website focus routing, multi-country site overrides, Rust core, and Cloudflare 1.1.1.1 / Google 8.8.8.8 DoH.",
+  "permissions": [
+    "proxy",
+    "storage",
+    "privacy",
+    "tabs",
+    "webRequest",
+    "webRequestAuthProvider",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://api.nordvpn.com/*",
+    "https://1.1.1.1/*",
+    "https://cloudflare-dns.com/*",
+    "https://dns.google/*",
+    "https://dns.adguard-dns.com/*",
+    "https://dns.quad9.net/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "SwiftTunnel Browser",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SwiftTunnel Browser",
+  "description": "Lightweight Chromium VPN extension with NordVPN API integration, per-website focus routing, Rust WASM/WireGuard core, and Cloudflare 1.1.1.1 / Google 8.8.8.8 DoH.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SwiftTunnel Browser v2.3</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="brand">SwiftTunnel <span class="ver">v2.3</span></div>
+        <div id="status-label" class="status-text">Standby</div>
+      </header>
+
+      <!-- Real-Time Tunnel Health Status Bar (visible across all tabs) -->
+      <div class="health-bar-wrap">
+        <button id="btn-health-toggle" class="health-bar" type="button" title="Toggle Live Connectivity Monitor">
+          <span class="health-left">
+            <span id="health-dot" class="health-dot standby"></span>
+            <span class="health-title">Tunnel Health:</span>
+            <span id="health-level" class="health-level">Standby</span>
+          </span>
+          <span id="health-metrics" class="health-metrics">TLS — · DoH — ▾</span>
+        </button>
+
+        <div id="health-drawer" class="health-drawer hidden">
+          <div class="health-grid">
+            <div class="health-cell">
+              <div class="health-cell-label">VPN Proxy :89</div>
+              <div id="health-tls-ms" class="health-cell-val cyan">—</div>
+              <div id="health-tls-host" class="health-cell-sub">Standby</div>
+            </div>
+            <div class="health-cell">
+              <div class="health-cell-label">DoH Resolver</div>
+              <div id="health-doh-ms" class="health-cell-val amber">—</div>
+              <div id="health-doh-host" class="health-cell-sub">1.1.1.1</div>
+            </div>
+          </div>
+          <div class="spark-wrap">
+            <div class="spark-head">
+              <span id="health-stability">Stability: 100%</span>
+              <span><span class="cyan">— TLS</span> &nbsp;<span class="amber">-- DoH</span></span>
+            </div>
+            <svg id="health-spark-svg" width="340" height="58" viewBox="0 0 340 58"></svg>
+          </div>
+          <div class="health-controls">
+            <div class="mini-seg">
+              <button type="button" class="mini-seg-btn active" data-hb-sec="15">15s</button>
+              <button type="button" class="mini-seg-btn" data-hb-sec="30">30s</button>
+            </div>
+            <div class="health-btns">
+              <button id="btn-hb-pause" type="button" class="btn-ghost">Pause</button>
+              <button id="btn-hb-ping" type="button" class="btn-secondary">Ping Now</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <main class="content">
+        <div id="alert-banner" class="alert-banner hidden"></div>
+
+        <!-- TAB 1: TUNNEL -->
+        <section id="tab-tunnel" class="panel active">
+          <div class="hero-card">
+            <div class="hero-meta">
+              <div id="active-server-title" class="server-title">Auto Recommended Node</div>
+              <div id="active-server-sub" class="server-sub">Proxy SSL :89 · *.proxy.nordvpn.com</div>
+            </div>
+            <button id="btn-power" class="btn-primary">Connect</button>
+          </div>
+
+          <div class="section">
+            <div class="section-label">Routing Mode</div>
+            <div class="mode-stack" id="mode-selector">
+              <button data-mode="vpn_only" class="seg-btn full-span">VPN Only (No DNS Override)</button>
+              <button data-mode="cf_vpn" class="seg-btn">1.1.1.1 + VPN</button>
+              <button data-mode="google_vpn" class="seg-btn">8.8.8.8 + VPN</button>
+              <button data-mode="cf_only" class="seg-btn">1.1.1.1 Only</button>
+              <button data-mode="google_only" class="seg-btn">8.8.8.8 Only</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-label">DNS-over-HTTPS Preset</div>
+            <div class="seg-row" id="dns-selector">
+              <button data-dns="mode_default" class="seg-btn">Default</button>
+              <button data-dns="adguard" class="seg-btn">AdGuard</button>
+              <button data-dns="quad9" class="seg-btn">Quad9</button>
+              <button data-dns="custom" class="seg-btn">Custom</button>
+            </div>
+          </div>
+
+          <div class="section row-between">
+            <div>
+              <div class="row-title">Website Focus &amp; Kill Switch</div>
+              <div id="tunnel-focus-summary" class="row-sub">Focus Only · 1 site · Kill Switch Off</div>
+            </div>
+            <button id="btn-hop" class="btn-ghost">Hop Lower Load</button>
+          </div>
+
+          <button id="btn-verify-active-site" class="btn-secondary full">
+            Verify Focused Site Connection
+          </button>
+          <div id="tunnel-verify-out" class="mono-box hidden"></div>
+        </section>
+
+        <!-- TAB 2: SERVERS -->
+        <section id="tab-servers" class="panel">
+          <div class="search-row">
+            <input
+              id="server-search"
+              type="text"
+              class="input"
+              placeholder="Country, city, or #13599 / us13599"
+            />
+            <button id="btn-search-go" class="btn-secondary">Search</button>
+          </div>
+
+          <div class="subbar-row">
+            <div id="server-count" class="hint-line">Live NordVPN *.proxy.nordvpn.com:89 nodes</div>
+            <button id="btn-toggle-heatmap" type="button" class="btn-heat">Latency Heatmap</button>
+          </div>
+
+          <!-- D3 Server Latency Heatmap Overlay -->
+          <div id="heatmap-panel" class="d3-card hidden">
+            <div class="d3-card-head">
+              <div>
+                <div class="d3-card-title">Server Latency Heatmap (D3)</div>
+                <div class="d3-card-sub">Live HTTPS :89 RTT · click tile to connect</div>
+              </div>
+              <div class="d3-head-actions">
+                <button id="btn-heat-fastest" type="button" class="btn-fastest hidden">Fastest</button>
+                <button id="btn-heat-refresh" type="button" class="btn-ghost">Ping</button>
+                <button id="btn-heat-close" type="button" class="btn-ghost">×</button>
+              </div>
+            </div>
+            <div class="heatmap-scroll">
+              <svg id="heatmap-svg" width="336" height="140" viewBox="0 0 336 140"></svg>
+            </div>
+            <svg id="heatmap-legend-svg" width="336" height="20" viewBox="0 0 336 20"></svg>
+            <div id="heatmap-hover" class="d3-card-foot">Probing NordVPN nodes...</div>
+          </div>
+
+          <div id="server-list" class="list"></div>
+        </section>
+
+        <!-- TAB 3: SITES -->
+        <section id="tab-sites" class="panel">
+          <div class="seg-row" id="site-mode-selector">
+            <button data-sitemode="focus_only" class="seg-btn">Focus Only</button>
+            <button data-sitemode="exclude" class="seg-btn">Exclude</button>
+            <button data-sitemode="all_traffic" class="seg-btn">All Sites</button>
+          </div>
+
+          <!-- D3 Routing Visualization Card -->
+          <div class="d3-card">
+            <div class="d3-card-head">
+              <div>
+                <div class="d3-card-title">Routing Visualization (D3)</div>
+                <div class="d3-card-sub">Active sites → assigned exit countries</div>
+              </div>
+              <button id="btn-toggle-rmap" type="button" class="btn-ghost">Hide</button>
+            </div>
+            <div id="rmap-body">
+              <svg id="routing-map-svg" width="336" height="156" viewBox="0 0 336 156"></svg>
+              <div id="rmap-hover" class="d3-card-foot">Hover any site or country node to trace its route.</div>
+            </div>
+          </div>
+
+          <button id="btn-focus-current" class="btn-cyan-outline">
+            Focus Current Tab Website
+          </button>
+
+          <div class="search-row">
+            <input id="site-input" type="text" class="input" placeholder="Add domain (e.g. netflix.com)" />
+            <button id="btn-add-site" class="btn-secondary">Add</button>
+          </div>
+
+          <div id="site-list" class="list"></div>
+          <div id="site-verify-box" class="mono-box hidden"></div>
+
+          <div class="row-actions">
+            <button id="btn-export-sites" class="btn-ghost">Export Sites</button>
+            <button id="btn-import-sites" class="btn-ghost">Import Sites</button>
+            <input id="file-import-sites" type="file" accept=".txt,.json" hidden />
+          </div>
+        </section>
+
+        <!-- TAB 4: TOOLS -->
+        <section id="tab-tools" class="panel">
+          <div class="section">
+            <div class="section-label">NordVPN API Access Token</div>
+            <div class="search-row">
+              <input id="nord-token" type="password" class="input" placeholder="Paste NordVPN Access Token" />
+              <button id="btn-verify-token" class="btn-secondary">Verify</button>
+            </div>
+            <div id="token-status" class="hint-line">Not verified (required for VPN proxy auth)</div>
+          </div>
+
+          <div class="section">
+            <div class="section-label">Or Service Credentials (Manual Setup)</div>
+            <div class="search-row">
+              <input id="manual-user" type="text" class="input" placeholder="Service username" />
+              <input id="manual-pass" type="password" class="input" placeholder="Service password" />
+              <button id="btn-save-manual" class="btn-secondary">Save</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-label">Custom DoH Endpoint (HTTPS)</div>
+            <div class="search-row">
+              <input id="custom-doh" type="url" class="input" placeholder="https://dns.example.com/dns-query" />
+              <button id="btn-save-doh" class="btn-secondary">Save</button>
+            </div>
+          </div>
+
+          <div class="section toggles">
+            <label class="toggle-row">
+              <span>Kill Switch (Block on Drop)</span>
+              <input id="chk-killswitch" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>WebRTC IP Leak Shield</span>
+              <input id="chk-webrtc" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>LAN / Localhost Bypass</span>
+              <input id="chk-lan" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="section">
+            <button id="btn-leak-check" class="btn-secondary full">Run IP &amp; DoH Leak Check</button>
+            <div id="leak-output" class="mono-box">Ready to verify exit IP and DNS resolver.</div>
+          </div>
+
+          <div class="row-actions">
+            <button id="btn-export-backup" class="btn-ghost">Export Backup JSON</button>
+            <button id="btn-import-backup" class="btn-ghost">Import Backup</button>
+            <input id="file-import-backup" type="file" accept=".json,.txt" hidden />
+          </div>
+        </section>
+      </main>
+
+      <nav class="tabbar">
+        <button data-tab="tunnel" class="tab-btn active">Tunnel</button>
+        <button data-tab="servers" class="tab-btn">Servers</button>
+        <button data-tab="sites" class="tab-btn">Sites</button>
+        <button data-tab="tools" class="tab-btn">Tools</button>
+      </nav>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
