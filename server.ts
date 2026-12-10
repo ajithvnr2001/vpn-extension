@@ -17,7 +17,7 @@ const __dirname = path.dirname(__filename);
 
 const NORD_BASE = 'https://api.nordvpn.com/v1';
 const TRACE_URL = 'https://1.1.1.1/cdn-cgi/trace';
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 interface CachedEntry<T> {
   fetchedAt: number;
@@ -940,7 +940,7 @@ async function startServer() {
       const timer = setTimeout(() => {
         pendingAgentRequests.delete(requestId);
         reject(Object.assign(new Error(`Extension bridge timeout executing "${tool}"`), { statusCode: 504 }));
-      }, 18000);
+      }, 30000);
 
       pendingAgentRequests.set(requestId, { resolve, reject, timer });
       try {
@@ -978,7 +978,7 @@ async function startServer() {
 
   app.get('/api/agent/tools', (_req, res) => {
     res.json({
-      version: '3.0.0',
+      version: '4.0.0',
       tools: AGENT_TOOLS,
     });
   });
@@ -989,6 +989,15 @@ async function startServer() {
     const baseUrl = process.env.APP_URL || `${proto}://${host}`;
     res.json(buildOpenApiSpec(baseUrl));
   });
+
+  function mapAgentErrorStatus(reply: Record<string, unknown>): number {
+    const code = String(reply.code || '');
+    if (code === 'AUTH_ERROR') return 401;
+    if (code === 'PERMISSION_DENIED' || code === 'AGENT_DISABLED') return 403;
+    if (code === 'CREDENTIALS_REQUIRED') return 412;
+    if (code === 'INVALID_INPUT' || code === 'UNKNOWN_TOOL') return 400;
+    return 422;
+  }
 
   app.post('/api/agent/tools/:tool', async (req, res) => {
     const tool = String(req.params.tool || '');
@@ -1002,7 +1011,7 @@ async function startServer() {
         clientLabel,
         'http_rest'
       );
-      res.status(reply.ok === false ? 403 : 200).json(reply);
+      res.status(reply.ok === false ? mapAgentErrorStatus(reply) : 200).json(reply);
     } catch (err: unknown) {
       const code = (err as { statusCode?: number })?.statusCode || 500;
       res.status(code).json({
@@ -1028,6 +1037,11 @@ async function startServer() {
       return;
     }
 
+    if (method === 'ping') {
+      res.json({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
+
     if (method === 'initialize') {
       res.json({
         jsonrpc: '2.0',
@@ -1035,7 +1049,7 @@ async function startServer() {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'swifttunnel-browser', version: '3.0.0' },
+          serverInfo: { name: 'swifttunnel-browser', version: '4.0.0' },
         },
       });
       return;
@@ -1096,7 +1110,7 @@ async function startServer() {
     });
   });
 
-  // 9. Download Ready-to-Load Chrome MV3 Extension v3.0 + Rust Workspace + MCP Bridge ZIP (Secret-Free)
+  // 9. Download Ready-to-Load Chrome MV3 Extension v4.0 + Rust Workspace + MCP Bridge ZIP (Secret-Free)
   app.post('/api/extension/download', async (req, res) => {
     try {
       const zip = new JSZip();
@@ -1136,7 +1150,7 @@ async function startServer() {
 
       if (req.body && typeof req.body === 'object') {
         const sanitizedPreset = {
-          schemaVersion: 3,
+          schemaVersion: 4,
           platform: 'chromium-extension',
           secretsExcluded: true,
           connectionModeId: req.body.connectionModeId || 'vpn_only',
@@ -1159,7 +1173,7 @@ async function startServer() {
       });
 
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="swifttunnel-chrome-extension-v3.0.zip"');
+      res.setHeader('Content-Disposition', 'attachment; filename="swifttunnel-chrome-extension-v4.0.zip"');
       res.send(zipBuf);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build zip package' });
@@ -1185,6 +1199,16 @@ async function startServer() {
 
   wss.on('connection', (ws) => {
     let registeredForThisSocket = false;
+    // Keep Chrome MV3 service worker awake while paired (Chrome sleeps idle workers after ~30s)
+    const keepaliveTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN && registeredForThisSocket) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+        } catch {
+          // ignore transient error
+        }
+      }
+    }, 20000);
 
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
@@ -1213,7 +1237,7 @@ async function startServer() {
           ws,
           pairingToken: tok,
           extensionId: String(msg.extensionId || 'unknown'),
-          version: String(msg.version || '3.0.0'),
+          version: String(msg.version || '4.0.0'),
           connectedAt: nowIso,
           lastSeenAt: nowIso,
           status: msg.status && typeof msg.status === 'object' ? (msg.status as Record<string, unknown>) : null,
@@ -1223,6 +1247,10 @@ async function startServer() {
 
       if (!registeredForThisSocket || !pairedExtension || pairedExtension.ws !== ws) return;
       pairedExtension.lastSeenAt = new Date().toISOString();
+
+      if (msg.type === 'pong') {
+        return;
+      }
 
       if (msg.type === 'status_update' && msg.status && typeof msg.status === 'object') {
         pairedExtension.status = msg.status as Record<string, unknown>;
@@ -1240,6 +1268,7 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      clearInterval(keepaliveTimer);
       if (pairedExtension && pairedExtension.ws === ws) {
         pairedExtension = null;
         for (const [reqId, pending] of pendingAgentRequests.entries()) {
@@ -1276,7 +1305,7 @@ async function startServer() {
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`SwiftTunnel Browser v3.0 Workbench + Agent Bridge listening on http://localhost:${PORT}`);
+    console.log(`SwiftTunnel Browser v4.0 Workbench + Agent Bridge listening on http://localhost:${PORT}`);
   });
 }
 

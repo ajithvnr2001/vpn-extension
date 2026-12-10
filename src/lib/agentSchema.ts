@@ -26,7 +26,7 @@ export const AGENT_TOOLS: AgentToolDefinition[] = [
     name: 'connect',
     tier: 'standard',
     description:
-      'Connect SwiftTunnel VPN. Optionally target a specific country (name or ISO code like "US" or "India") or a NordVPN server query/code (e.g. "#5645", "us13599").',
+      'Connect SwiftTunnel VPN. Optionally target a country ("US", "India"), server query ("#5645", "us13599"), connectionMode, siteRoutingMode ("focus_only"|"all_traffic"|"exclude"), or domains[] to auto-focus in one atomic call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -37,10 +37,20 @@ export const AGENT_TOOLS: AgentToolDefinition[] = [
           enum: ['vpn_only', 'cf_vpn', 'google_vpn', 'cf_only', 'google_only'],
           description: 'Optional connection mode.',
         },
+        siteRoutingMode: {
+          type: 'string',
+          enum: ['focus_only', 'all_traffic', 'exclude'],
+          description: 'Optional site routing mode to apply atomically while connecting.',
+        },
+        domains: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of domains to add to focusRules (pinned to country if provided).',
+        },
       },
       additionalProperties: false,
     },
-    sampleArgs: { country: 'United States', connectionMode: 'vpn_only' },
+    sampleArgs: { country: 'United States', connectionMode: 'vpn_only', siteRoutingMode: 'focus_only', domains: ['ipinfo.io'] },
   },
   {
     name: 'disconnect',
@@ -241,6 +251,22 @@ export const AGENT_TOOLS: AgentToolDefinition[] = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     sampleArgs: {},
   },
+  {
+    name: 'configure_nord_credentials',
+    tier: 'full',
+    description:
+      'Write-only NordVPN authentication for headless/automated browser profiles (requires Full Control tier). Accepts accessToken or manual service username+password. Never echoes or logs secrets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accessToken: { type: 'string', description: 'NordVPN API Access Token from Nord Account -> Manual setup.' },
+        username: { type: 'string', description: 'NordVPN Manual Service username.' },
+        password: { type: 'string', description: 'NordVPN Manual Service password.' },
+      },
+      additionalProperties: false,
+    },
+    sampleArgs: { accessToken: 'PASTE_NORDVPN_ACCESS_TOKEN' },
+  },
 ];
 
 export const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));
@@ -276,7 +302,10 @@ export function buildOpenApiSpec(serverUrl: string) {
         },
         responses: {
           '200': { description: 'Tool execution result JSON from the live Chrome extension' },
+          '400': { description: 'Invalid input arguments' },
           '401': { description: 'Missing or invalid Agent Pairing Token' },
+          '403': { description: 'Agent disabled or insufficient permission tier' },
+          '412': { description: 'NordVPN credentials not verified yet' },
           '503': { description: 'Chrome extension bridge not currently paired' },
         },
       },
@@ -287,9 +316,9 @@ export function buildOpenApiSpec(serverUrl: string) {
     openapi: '3.1.0',
     info: {
       title: 'SwiftTunnel Browser Agent API',
-      version: '3.0.0',
+      version: '4.0.0',
       description:
-        'Control SwiftTunnel Chrome Extension (NordVPN API, multi-country per-site routing, D3 latency heatmap, DoH, and Kill Switch) from ChatGPT Custom GPT Actions, OpenAI Agents, or REST clients.',
+        'Control SwiftTunnel Chrome Extension v4.0 (NordVPN API, multi-country per-site routing, D3 latency heatmap, DoH, Kill Switch, and headless automation) from ChatGPT Custom GPT Actions, OpenAI Agents, or REST clients.',
     },
     servers: [{ url: serverUrl }],
     components: {

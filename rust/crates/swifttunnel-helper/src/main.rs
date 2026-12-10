@@ -286,7 +286,11 @@ async fn spawn_rust_mcp_listener(
                     let id = rpc.get("id").cloned().unwrap_or(serde_json::Value::Null);
                     let method = rpc.get("method").and_then(|m| m.as_str()).unwrap_or("");
 
-                    if method == "initialize" {
+                    if method == "notifications/initialized" {
+                        ("202 Accepted", serde_json::json!({ "jsonrpc": "2.0", "result": {} }))
+                    } else if method == "ping" {
+                        ("200 OK", serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
+                    } else if method == "initialize" {
                         (
                             "200 OK",
                             serde_json::json!({
@@ -295,8 +299,32 @@ async fn spawn_rust_mcp_listener(
                                 "result": {
                                     "protocolVersion": "2024-11-05",
                                     "capabilities": { "tools": {} },
-                                    "serverInfo": { "name": "swifttunnel-rust-native", "version": "3.0.0" }
+                                    "serverInfo": { "name": "swifttunnel-rust-native", "version": "4.0.0" }
                                 }
+                            }),
+                        )
+                    } else if method == "tools/list" {
+                        let tool_names = [
+                            "get_status", "connect", "disconnect", "hop_server", "set_connection_mode",
+                            "search_servers", "ping_servers", "connect_fastest", "set_site_routing_mode",
+                            "list_sites", "set_site_rule", "remove_site_rule", "focus_active_tab",
+                            "configure_dns", "set_security_controls", "verify_site", "run_heartbeat",
+                            "run_leak_check", "configure_nord_credentials"
+                        ];
+                        let tools: Vec<serde_json::Value> = tool_names
+                            .iter()
+                            .map(|name| serde_json::json!({
+                                "name": name,
+                                "description": format!("SwiftTunnel v4.0 native tool: {}", name),
+                                "inputSchema": { "type": "object", "properties": {} }
+                            }))
+                            .collect();
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": { "tools": tools }
                             }),
                         )
                     } else if method == "tools/call" {
@@ -328,7 +356,7 @@ async fn spawn_rust_mcp_listener(
                             };
                             let _ = sender.send(serde_json::to_value(outbound).unwrap_or_default());
 
-                            match tokio::time::timeout(std::time::Duration::from_secs(15), orx).await {
+                            match tokio::time::timeout(std::time::Duration::from_secs(30), orx).await {
                                 Ok(Ok(res)) => (
                                     "200 OK",
                                     serde_json::json!({
@@ -359,7 +387,7 @@ async fn spawn_rust_mcp_listener(
                             serde_json::json!({
                                 "jsonrpc": "2.0",
                                 "id": id,
-                                "error": { "code": -32601, "message": "Use initialize or tools/call" }
+                                "error": { "code": -32601, "message": "Method not found" }
                             }),
                         )
                     }
@@ -461,7 +489,7 @@ async fn main() {
                     kill_switch_enabled: s.kill_switch_enabled,
                     doh_resolver: s.doh_url.clone(),
                     answers: vec![],
-                    message: "SwiftTunnel Rust Helper v3.0 online".to_string(),
+                    message: "SwiftTunnel Rust Helper v4.0 online".to_string(),
                 };
                 let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }

@@ -5,7 +5,7 @@
 Inspired by [`ajithvnr2001/litevpn`](https://github.com/ajithvnr2001/litevpn), **SwiftTunnel Browser** brings instant NordVPN API integration, **simultaneous per-website multi-country routing** (e.g., Site 1 → United States, Site 2 → India, Site 3 → Direct ISP), Cloudflare `1.1.1.1` / Google `8.8.8.8` / AdGuard / Quad9 / Custom DoH, real-time **D3 visualizations** (Server Latency Heatmap, Routing Topology Map, Tunnel Health Sparkline), and a **fail-closed Kill Switch** directly into Chrome, Brave, Edge, Arc, and Vivaldi.
 
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-38BDF8?style=flat-square)
-![Version](https://img.shields.io/badge/Version-3.0.0-22C55E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-4.0.0-22C55E?style=flat-square)
 ![Agentic](https://img.shields.io/badge/Agents-Claude%20%7C%20ChatGPT%20%7C%20MCP-38BDF8?style=flat-square)
 ![Rust Core](https://img.shields.io/badge/Core-Rust%20WASM%20%2B%20Tokio-F59E0B?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-9CA3AF?style=flat-square)
@@ -89,15 +89,15 @@ Inspired by [`ajithvnr2001/litevpn`](https://github.com/ajithvnr2001/litevpn), *
 ```text
 .
 ├── extension/                       # Ready-to-load Chromium Manifest V3 extension
-│   ├── manifest.json                # MV3 manifest (v3.0.0)
+│   ├── manifest.json                # MV3 manifest (v4.0.0)
 │   ├── background.js                # Service worker: PAC, auth, heartbeat, batch ping, Kill Switch, Agent Dispatcher
 │   ├── popup.html / popup.css       # Swiss Carbon 4-tab popup UI + D3 cards + Agent Access card
 │   ├── popup.js                     # Extension UI logic + D3 Heatmap, Routing Map & Sparkline
 │   ├── agent.html / agent.css       # Dedicated Browser Agent Console tab (DOM/Playwright/Batch Runner)
-│   ├── agent.js                     # Agent Console controller + Live Audit Log viewer
+│   ├── agent.js                     # Agent Console controller + Live Audit Log viewer (secret-redacted)
 │   ├── core/
-│   │   ├── engine.js                # 1:1 JS mirror of Rust swifttunnel-core (PAC, #code search, DoH)
-│   │   ├── agent.js                 # Canonical 18-tool registry, permission tiers, token sanitizer
+│   │   ├── engine.js                # 1:1 JS mirror of Rust swifttunnel-core (PAC, route evaluator, #code search, DoH)
+│   │   ├── agent.js                 # Canonical 19-tool registry, permission tiers, token sanitizer
 │   │   └── d3-lite.js               # Local tree-shaken MV3-CSP-compliant D3 ES module (~59 KB)
 │   ├── icons/                       # Extension icons (16, 48, 128 px)
 │   └── README.md                    # Bundled offline user manual inside downloadable ZIP
@@ -140,7 +140,7 @@ You can load the extension directly from this repository without installing Node
 
 ## Quick Start — Run the Companion Workbench Locally
 
-The web Workbench includes an interactive popup simulator, **Agent Hub** (Claude MCP / Chrome Agent Tab / ChatGPT Actions / Rust Native), live PAC route tester, D3 topology/heatmap views, Rust source inspector, end-to-end Docs & Guide, and one-click **Extension v3.0 ZIP packager**.
+The web Workbench includes an interactive popup simulator, **Agent Hub** (Claude MCP / Chrome Agent Tab / ChatGPT Actions / Rust Native), live PAC route tester, D3 topology/heatmap views, Rust source inspector, end-to-end Docs & Guide, and one-click **Extension v4.0 ZIP packager**. Set `PORT=3100` (optional) if port `3000` is occupied.
 
 ### Prerequisites
 - Node.js `>= 20`
@@ -212,15 +212,16 @@ Located at the top of the **Sites** tab (and in the Workbench):
 - **Sites → Export / Import**: Plain-text `.txt` / `.csv` domain lists (supports `#` comments and `*.wildcard.com`).
 - **Tools → Export JSON / Import JSON**: Full secret-free configuration backup including all per-site country assignments, DNS preset, and Kill Switch / Leak Shield preferences.
 
-### 8. Universal Agentic Control (Claude · ChatGPT · MCP · Browser Agents)
-1. Enable **Agent Control** inside the Chrome extension (**Tools → Agent Access**), pick a permission tier (**Read-Only**, **Standard**, or **Full**), and copy your **Agent Pairing Token**.
-2. Connect using whichever AI environment you run:
+### 8. Universal Agentic Control (Claude · ChatGPT · MCP · Headless Chromium)
+1. Enable **Agent Control** inside the Chrome extension (**Tools → Agent Access**), pick a permission tier (**Read-Only**, **Standard**, or **Full**), optionally set a custom loopback **Bridge URL** (`ws://127.0.0.1:<port>/api/agent/ws`), and copy your **Agent Pairing Token** (`st_agent_*`).
+2. Remember there are **two separate credentials**: `st_agent_*` authorizes AI agents to talk to the extension, while opening a VPN tunnel still requires NordVPN credentials verified in **Tools** (or via Full-tier write-only `configure_nord_credentials`).
+3. Connect using whichever AI environment you run:
    - **Claude Desktop / Claude Code / Cursor (MCP)**: Run `mcp/swifttunnel-mcp.mjs` with `SWIFTTUNNEL_BRIDGE_URL=http://127.0.0.1:3000` and `SWIFTTUNNEL_TOKEN=<token>`.
-   - **Claude in Chrome / ChatGPT Browser / Playwright**: Click **Open Agent Console Tab** (`agent.html`) to use accessible DOM controls or the JSON Batch Command Runner.
-   - **ChatGPT Custom GPT Actions / OpenAI SDK**: Import `/api/agent/openapi.json` with Bearer token auth (or call `POST /api/agent/tools/:tool`).
+   - **Claude in Chrome / ChatGPT Browser / Playwright**: Click **Open Agent Console Tab** (`agent.html`) to use accessible DOM controls or the secret-redacted JSON Batch Command Runner.
+   - **ChatGPT Custom GPT Actions / OpenAI SDK**: Import `/api/agent/openapi.json` with Bearer token auth (or call `POST /api/agent/tools/:tool`). Supports single-call atomic `connect({ country: "US", siteRoutingMode: "focus_only", domains: ["example.com"] })`.
    - **Pure-Rust Native Helper**: Enable **Rust Native Messaging Bridge** for an always-on loopback MCP endpoint on `http://127.0.0.1:3939/api/agent/mcp`.
-   - **Headless Chromium (`--headless=new`)**: Launch Playwright/Puppeteer with full Chromium (`launchPersistentContext`), `--headless=new`, and `--load-extension=/path/to/extension` (`chrome-headless-shell` does not load MV3 extensions). SwiftTunnel handles `onAuthRequired` silently so headless tabs access US or multi-country routes automatically.
-3. Open **Agent Hub** in the Workbench to monitor bridge pairing status, copy client configs, or test any of the 18 tools live.
+   - **Headless Chromium (`--headless=new`)**: Launch Playwright/Puppeteer with full Chromium (`launchPersistentContext`), `--headless=new`, and `--load-extension=/path/to/extension` (`chrome-headless-shell` does not load MV3 extensions). SwiftTunnel keeps the MV3 worker awake with a 20s WebSocket keepalive and handles `onAuthRequired` silently.
+4. Open **Agent Hub** in the Workbench to monitor bridge pairing status, copy client configs, or test any of the 19 tools live.
 
 ---
 
@@ -261,11 +262,11 @@ Update `REPLACE_WITH_YOUR_EXTENSION_ID` inside `com.swifttunnel.helper.json` wit
 | `/api/diagnostics/leak-check` | `POST` | Cloudflare `1.1.1.1` trace + DoH resolver check |
 | `/api/agent/ws` | `WS` | Persistent loopback extension pairing socket |
 | `/api/agent/bridge-status` | `GET` | Redacted pairing status for connected Chrome extension |
-| `/api/agent/tools` | `GET` | Canonical 18-tool JSON schema catalog |
-| `/api/agent/tools/:tool` | `POST` | Execute an agent tool via Bearer token |
-| `/api/agent/mcp` | `POST` | Streamable MCP JSON-RPC 2.0 endpoint (`initialize`, `tools/list`, `tools/call`) |
+| `/api/agent/tools` | `GET` | Canonical 19-tool JSON schema catalog |
+| `/api/agent/tools/:tool` | `POST` | Execute an agent tool via Bearer token (`401`/`403`/`412`/`400` status codes) |
+| `/api/agent/mcp` | `POST` | Streamable MCP JSON-RPC 2.0 endpoint (`initialize`, `ping`, `tools/list`, `tools/call`) |
 | `/api/agent/openapi.json` | `GET` | OpenAPI 3.1.0 specification for ChatGPT Actions / OpenAI tools |
-| `/api/extension/download` | `POST` | Packages ready-to-load `swifttunnel-chrome-extension-v3.0.zip` (secret-free) |
+| `/api/extension/download` | `POST` | Packages ready-to-load `swifttunnel-chrome-extension-v4.0.zip` (secret-free) |
 
 ---
 

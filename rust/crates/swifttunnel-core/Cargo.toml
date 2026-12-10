@@ -1,6 +1,6 @@
 [package]
 name = "swifttunnel-core"
-version = "3.0.0"
+version = "4.0.0"
 edition = "2021"
 description = "Ultra-lightweight Rust WASM routing, server #code search, and PAC compiler for SwiftTunnel Chrome Extension."
 

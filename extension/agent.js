@@ -67,6 +67,18 @@ async function refreshAll() {
   render();
 }
 
+function mergeSanitizedState(sanitized) {
+  if (!sanitized) return;
+  const prevToken = currentState?.agentControl?.pairingToken || '';
+  currentState = {
+    ...sanitized,
+    agentControl: {
+      ...(sanitized.agentControl || {}),
+      pairingToken: prevToken,
+    },
+  };
+}
+
 async function runTool(tool, args = {}) {
   showAlert('');
   document.getElementById('batch-meta').textContent = `Running ${tool}...`;
@@ -76,7 +88,7 @@ async function runTool(tool, args = {}) {
     args,
     clientLabel: 'Agent Console Tab',
   });
-  if (res.state) currentState = res.state;
+  if (res.state) mergeSanitizedState(res.state);
   if (res.audit) currentAudit = res.audit;
   showJsonOutput(res);
   if (!res.ok) showAlert(res.error || 'Tool call failed');
@@ -109,9 +121,12 @@ function render() {
       ? 'KILL SWITCH LOCKED'
       : 'Protected'
     : 'Standby';
+  const credLabel = s.credentials?.verified
+    ? `NordVPN: ${s.credentials.maskedUser}`
+    : 'NordVPN: Not verified';
   document.getElementById('sum-server').textContent = s.activeServer
-    ? `${s.activeServer.name} (${s.activeServer.proxyHostname}:89)`
-    : 'No active node';
+    ? `${s.activeServer.name} (${s.activeServer.proxyHostname}:89) · ${credLabel}`
+    : `No active node · ${credLabel}`;
 
   document.getElementById('sum-mode').textContent = `${s.connectionMode} · ${s.siteRoutingMode}`;
   document.getElementById('sum-doh').textContent = `DNS: ${s.dnsPreset}${s.customDohUrl ? ` (${s.customDohUrl})` : ''}`;
@@ -135,6 +150,10 @@ function render() {
   document.getElementById('chk-native-bridge').checked = Boolean(ac.nativeBridgeEnabled);
   document.getElementById('sel-tier').value = ac.permissionTier || 'standard';
   document.getElementById('inp-pairing-token').value = ac.enabled ? ac.pairingToken || '' : '';
+  const bridgeUrlInput = document.getElementById('inp-bridge-url');
+  if (bridgeUrlInput && document.activeElement !== bridgeUrlInput) {
+    bridgeUrlInput.value = ac.bridgeUrl || 'ws://127.0.0.1:3000/api/agent/ws';
+  }
 
   // Render site rules list
   const siteWrap = document.getElementById('site-rules-list');
@@ -330,10 +349,24 @@ document.getElementById('btn-reconnect-bridge').addEventListener('click', async 
   await refreshAll();
 });
 
+document.getElementById('btn-save-bridge-url').addEventListener('click', async () => {
+  showAlert('');
+  const bridgeUrl = document.getElementById('inp-bridge-url').value.trim();
+  const res = await sendBg({
+    type: 'UPDATE_STATE',
+    patch: { agentControl: { bridgeUrl } },
+  });
+  if (!res.ok) {
+    showAlert(res.error || 'Invalid loopback WebSocket URL');
+  } else {
+    await refreshAll();
+  }
+});
+
 document.getElementById('btn-copy-prompt').addEventListener('click', async (e) => {
   const extUrl = chrome.runtime.getURL('agent.html');
   const prompt = [
-    `You have access to SwiftTunnel Browser Agent Console at ${extUrl}.`,
+    `You have access to SwiftTunnel Browser v4.0 Agent Console at ${extUrl}.`,
     `Available controls: Connect/Disconnect VPN by country or #code, set per-site country overrides (e.g. site1 -> US, site2 -> India), run latency benchmarks, and verify live routing.`,
     `For fast multi-step automation, paste JSON tool array into #agent-batch-input, click #btn-run-batch, and read #agent-batch-output.`,
   ].join('\n');
@@ -369,7 +402,7 @@ document.getElementById('btn-run-batch').addEventListener('click', async () => {
     steps,
     clientLabel: 'Agent Console Batch',
   });
-  if (res.state) currentState = res.state;
+  if (res.state) mergeSanitizedState(res.state);
   if (res.audit) currentAudit = res.audit;
   showJsonOutput(res);
   if (!res.ok) {

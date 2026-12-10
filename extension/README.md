@@ -1,6 +1,6 @@
-# SwiftTunnel Browser v3.0 — Complete End-to-End Documentation & User Guide
+# SwiftTunnel Browser v4.0 — Complete End-to-End Documentation & User Guide
 
-Ultra-lightweight **Chromium Manifest V3 Extension** (Chrome, Brave, Edge, Arc, Vivaldi) + **Rust WASM Core & Tokio Helper** + **Universal Agent Control (Claude, ChatGPT, MCP, Browser Agents)**, built around NordVPN's live API, per-website multi-country routing, Cloudflare `1.1.1.1` / Google `8.8.8.8` / AdGuard / Quad9 / Custom DoH, real-time D3 telemetry, and a fail-closed Kill Switch.
+Ultra-lightweight **Chromium Manifest V3 Extension** (Chrome, Brave, Edge, Arc, Vivaldi) + **Rust WASM Core & Tokio Helper** + **Hardened Universal Agent Control (Claude, ChatGPT, MCP, Headless Chromium)**, built around NordVPN's live API, per-website multi-country routing, Cloudflare `1.1.1.1` / Google `8.8.8.8` / AdGuard / Quad9 / Custom DoH, real-time D3 telemetry, and a fail-closed Kill Switch.
 
 ---
 
@@ -15,7 +15,7 @@ Ultra-lightweight **Chromium Manifest V3 Extension** (Chrome, Brave, Edge, Arc, 
 7. [Real-Time Tunnel Health Monitor & D3 Sparkline](#7-real-time-tunnel-health-monitor--d3-sparkline)
 8. [Fail-Closed Kill Switch, WebRTC Shield & LAN Bypass](#8-fail-closed-kill-switch-webrtc-shield--lan-bypass)
 9. [Importing & Exporting Websites and Secret-Free Backups](#9-importing--exporting-websites-and-secret-free-backups)
-10. [Universal Agentic Control (Claude · ChatGPT · MCP · Browser Agents)](#10-universal-agentic-control)
+10. [Universal Agentic Control (Claude · ChatGPT · MCP · Headless Chromium)](#10-universal-agentic-control)
 11. [Optional: Building the Rust WASM Core & Native Helper](#11-optional-building-the-rust-wasm-core--native-helper)
 12. [Architecture & Security Guarantees](#12-architecture--security-guarantees)
 13. [Troubleshooting & Live Verification Checklist](#13-troubleshooting--live-verification-checklist)
@@ -25,7 +25,7 @@ Ultra-lightweight **Chromium Manifest V3 Extension** (Chrome, Brave, Edge, Arc, 
 ## 1. Installation & Upgrading
 
 ### Fresh Install (Zero Dependencies Required)
-1. Click **Download Extension v3.0** in the SwiftTunnel Workbench and unzip `swifttunnel-chrome-extension-v3.0.zip`.
+1. Click **Download Extension v4.0** in the SwiftTunnel Workbench and unzip `swifttunnel-chrome-extension-v4.0.zip`.
 2. Open your Chromium browser's extension page:
    - Chrome: `chrome://extensions`
    - Brave: `brave://extensions`
@@ -34,9 +34,9 @@ Ultra-lightweight **Chromium Manifest V3 Extension** (Chrome, Brave, Edge, Arc, 
 4. Click **Load unpacked** and select the extracted **`extension/`** directory (the folder containing `manifest.json`).
 5. Pin **SwiftTunnel** to your browser toolbar for one-click access.
 
-### Upgrading from v2.x → v3.0
-1. Unzip the new `swifttunnel-chrome-extension-v3.0.zip` and replace the old `extension/` folder (or load the new `extension/` folder).
-2. In `chrome://extensions`, click the **Reload (↻)** icon on the SwiftTunnel card and confirm the version shows **`3.0.0`**.
+### Upgrading from v2.x / v3.x → v4.0
+1. Unzip the new `swifttunnel-chrome-extension-v4.0.zip` and replace the old `extension/` folder (or load the new `extension/` folder).
+2. In `chrome://extensions`, click the **Reload (↻)** icon on the SwiftTunnel card and confirm the version shows **`4.0.0`**.
 
 ---
 
@@ -200,27 +200,29 @@ Configure all three protection switches in the **Tools** tab:
 
 ## 10. Universal Agentic Control
 
-SwiftTunnel **v3.0** lets AI coding agents, desktop assistants, and browser-use agents operate the Chromium extension end-to-end across **18 unified tools** — while remaining **disabled by default** and guarded by a revocable pairing token (`st_agent_*`), 3 permission tiers, and a live 30-entry Audit Log.
+SwiftTunnel **v4.0** lets AI coding agents, desktop assistants, and headless/browser-use agents operate the Chromium extension end-to-end across **19 unified tools** — while remaining **disabled by default** and guarded by a revocable pairing token (`st_agent_*`), 3 permission tiers, strict UI/Console secret redaction, 20-second MV3 WebSocket keepalive, and a live 30-entry Audit Log.
 
 ### Security Guardrails
 - **Disabled by Default**: Toggle **Enable Agent Access** ON inside the extension **Tools** tab (or `extension/agent.html`) only when an agent needs control.
-- **Revocable Pairing Token (`st_agent_*`)**: Auto-generated 256-bit token stored in `chrome.storage.local` (never written to backups or exported ZIPs). Click **Revoke & Lock** at any time to immediately disable access, rotate the token, and close bridges.
+- **Two Separate Credentials**: The `st_agent_*` pairing token authorizes agents to call extension tools; connecting a NordVPN tunnel still requires verified NordVPN credentials (saved via **Tools** or via `configure_nord_credentials` under **Full** tier).
+- **Revocable Pairing Token (`st_agent_*`)**: Auto-generated token stored in `chrome.storage.local` (never written to backups, exported ZIPs, or `#agent-batch-output`). Click **Revoke & Lock** at any time to immediately disable access, rotate the token, and close bridges.
 - **3 Permission Tiers**:
-  - `read_only`: Status, site rules, server search, latency pings, verification, leak checks.
-  - `standard` (default): Adds `connect`, `disconnect`, `hop_server`, `connect_fastest`, `set_site_routing_mode`, `set_site_rule`, `remove_site_rule`, `focus_active_tab`, `configure_dns`.
-  - `full`: Adds `set_connection_mode` and `set_security_controls` (Kill Switch, WebRTC Shield, LAN Bypass).
+  - `read_only`: Status, site rules, fast server search, latency pings, exact PAC route verification, heartbeat, leak checks.
+  - `standard` (default): Adds atomic `connect` (supports optional `siteRoutingMode` and `domains[]`), `disconnect`, `hop_server`, `connect_fastest`, `set_connection_mode`, `set_site_routing_mode`, `set_site_rule`, `remove_site_rule`, `focus_active_tab`, `configure_dns`.
+  - `full`: Adds `set_security_controls` (Kill Switch, WebRTC Shield, LAN Bypass), custom DoH URLs, and write-only `configure_nord_credentials` for headless provisioning.
+- **Custom Loopback Bridge URL**: Running the Companion Server on another port (`PORT=3100 npm start`)? Update the loopback **Bridge URL** (`ws://127.0.0.1:3100/api/agent/ws`) directly inside **Tools** or `agent.html`.
 - **Strict Proxy Allowlist**: Agents can only select or hop to verified NordVPN servers or countries (`*.proxy.nordvpn.com:89`); arbitrary proxy hostnames are rejected.
 
-### 4 Ways Agents Connect
+### 5 Ways Agents Connect
 
 #### Option A — Browser Agent Console Tab (`chrome-extension://<id>/agent.html`)
 Ideal for **Claude in Chrome**, **ChatGPT Browser**, **Playwright**, or **Computer Use** agents running inside Chromium:
 1. Open the extension **Tools** tab → click **Open Agent Console Tab** (or navigate directly to `chrome-extension://<your-extension-id>/agent.html`).
-2. Use labeled accessible controls (`#btn-agent-connect`, `#btn-agent-disconnect`, `#btn-agent-fastest`, `#btn-agent-multi-country`, `#btn-agent-verify`, `#btn-agent-leak`) or paste a JSON tool batch into **`#agent-batch-input`** and click **Run JSON Batch** (`#btn-run-batch`).
+2. Use labeled accessible controls (`#btn-connect`, `#btn-disconnect`, `#btn-connect-fastest`, `#btn-add-site-rule`, `#btn-verify-first`, `#btn-leak`) or paste a JSON tool batch into **`#agent-batch-input`** and click **Execute JSON Command** (`#btn-run-batch`).
 
 #### Option B — Claude Desktop / Claude Code / Cursor (MCP Bridge)
 1. Enable **Agent Access** in the extension **Tools** tab and copy the **Pairing Token** (`st_agent_*`).
-2. Keep the SwiftTunnel Companion Workbench running (`http://127.0.0.1:3000`). The extension automatically maintains a WebSocket bridge to `ws://127.0.0.1:3000/api/agent/ws`.
+2. Keep the SwiftTunnel Companion Workbench running (`http://127.0.0.1:3000`, or set `PORT=3100`). The server sends 20-second keepalive pings over `ws://127.0.0.1:<port>/api/agent/ws` to keep Chrome's MV3 service worker responsive.
 3. Either point your MCP HTTP client at `http://127.0.0.1:3000/api/agent/mcp` (with header `Authorization: Bearer <token>`) or add the bundled stdio bridge (`mcp/swifttunnel-mcp.mjs`) to `claude_desktop_config.json`:
    ```json
    {
@@ -242,11 +244,11 @@ Ideal for **Claude in Chrome**, **ChatGPT Browser**, **Playwright**, or **Comput
 2. Authenticate requests with `Authorization: Bearer <token>` against `POST /api/agent/tools/:tool` or `POST /api/agent/mcp`.
 
 #### Option D — Rust Native Helper Direct MCP (`127.0.0.1:3939`)
-When **Allow Rust Native Agent Bridge** is enabled in the extension **Tools** tab and `swifttunnel-helper` is installed, the Rust daemon maintains a persistent `connectNative` port and exposes a local MCP listener at `http://127.0.0.1:3939/api/agent/mcp` (`Authorization: Bearer <token>`) — no Node server required.
+When **Allow Rust Native Agent Bridge** is enabled in the extension **Tools** tab and `swifttunnel-helper` is installed, the Rust daemon maintains a persistent `connectNative` port and exposes a full MCP listener (`initialize`, `ping`, `tools/list`, `tools/call`) at `http://127.0.0.1:3939/api/agent/mcp` (`Authorization: Bearer <token>`) — no Node server required.
 
 #### Option E — Headless Chromium Automation (Playwright / Puppeteer `--headless=new`)
 1. Launch **full Chromium** with a persistent profile directory (`launchPersistentContext` / `--user-data-dir`) and flags `--headless=new`, `--disable-extensions-except=/abs/path/to/extension`, and `--load-extension=/abs/path/to/extension` (`chrome-headless-shell` ignores Chrome extensions and will not load MV3 workers).
-2. Ensure NordVPN credentials are saved in that persistent profile, then connect/pin countries (e.g. `set_site_rule(domain, "United States")`) via `chrome-extension://<id>/agent.html` or the MCP/REST bridge—`onAuthRequired` authenticates proxy requests silently with zero browser dialogs.
+2. Ensure NordVPN credentials are saved in that persistent profile (either once via **Tools** or via Full-tier write-only `configure_nord_credentials`), then connect and route targets in one call (`connect({ country: "US", siteRoutingMode: "focus_only", domains: ["example.com"] })`)—`onAuthRequired` authenticates proxy requests silently with zero browser dialogs.
 
 ---
 

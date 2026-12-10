@@ -514,12 +514,14 @@ export function AgentHubView() {
         </section>
       </div>
 
-      {/* Full 18-Tool Capability Matrix */}
+      {/* Full 19-Tool Capability Matrix */}
       <section className="rounded-lg border border-[#242830] bg-[#131518] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Terminal className="h-4 w-4 text-[#38BDF8]" />
-            <h3 className="text-base font-semibold text-[#F3F4F6]">03. Complete Agent Tool Reference</h3>
+            <h3 className="text-base font-semibold text-[#F3F4F6]">
+              03. Complete Agent Tool Reference ({AGENT_TOOLS.length} Tools · v4.0)
+            </h3>
           </div>
           <span className="font-mono text-xs text-[#9CA3AF]">
             100% parity across MCP, REST/OpenAPI, Rust Native &amp; Browser Console

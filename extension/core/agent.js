@@ -1,4 +1,4 @@
-// SwiftTunnel Browser v3.0 — Canonical Agent Tool Registry, Permission Guard & Safe State Redaction
+// SwiftTunnel Browser v4.0 — Canonical Agent Tool Registry, Permission Guard & Safe State Redaction
 // Shared across extension service worker, full-tab Agent Console, MCP bridge, and OpenAPI schema.
 
 export const AGENT_PERMISSION_TIERS = ['read_only', 'standard', 'full'];
@@ -19,7 +19,7 @@ export const AGENT_TOOLS = [
     name: 'connect',
     tier: 'standard',
     description:
-      'Connect SwiftTunnel VPN. Optionally target a specific country (name or 2-letter code like "US" or "India") or a specific NordVPN server query/code (e.g. "#5645", "us13599").',
+      'Connect SwiftTunnel VPN. Optionally target a country ("US", "India"), server query ("#5645", "us13599"), connectionMode, siteRoutingMode ("focus_only"|"all_traffic"|"exclude"), or domains[] to auto-focus in one atomic call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -29,6 +29,16 @@ export const AGENT_TOOLS = [
           type: 'string',
           enum: ['vpn_only', 'cf_vpn', 'google_vpn', 'cf_only', 'google_only'],
           description: 'Optional connection mode to apply while connecting.',
+        },
+        siteRoutingMode: {
+          type: 'string',
+          enum: ['focus_only', 'all_traffic', 'exclude'],
+          description: 'Optional site routing mode to apply atomically while connecting.',
+        },
+        domains: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of domains to add to focusRules (pinned to the selected country if provided).',
         },
       },
       additionalProperties: false,
@@ -240,6 +250,21 @@ export const AGENT_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'configure_nord_credentials',
+    tier: 'full',
+    description:
+      'Write-only NordVPN authentication for headless/automated browser profiles (requires Full Control tier). Accepts either a NordVPN accessToken or manual service username+password. Never echoes or logs secrets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accessToken: { type: 'string', description: 'NordVPN API Access Token from Nord Account -> Manual setup.' },
+        username: { type: 'string', description: 'NordVPN Manual Service username (paired with password).' },
+        password: { type: 'string', description: 'NordVPN Manual Service password (paired with username).' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const AGENT_TOOL_MAP = Object.fromEntries(AGENT_TOOLS.map((t) => [t.name, t]));
@@ -279,7 +304,7 @@ export function sanitizeStateForAgent(state, isKillSwitchTrippedFn) {
     : false;
 
   return {
-    version: '3.0.0',
+    version: '4.0.0',
     connected: Boolean(state.connected),
     connectionMode: state.connectionMode,
     dnsPreset: state.dnsPreset,

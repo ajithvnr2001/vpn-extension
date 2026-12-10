@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * SwiftTunnel Browser v3.0 — Standalone Zero-Dependency MCP Stdio Server
+ * SwiftTunnel Browser v4.0 — Standalone Zero-Dependency MCP Stdio Server
  *
  * Bridges MCP clients (Claude Desktop, Claude Code, Cursor, Windsurf, Codex)
  * directly to the running SwiftTunnel Browser bridge (Node /api/agent/mcp or Rust HTTP MCP).
@@ -29,7 +29,7 @@ async function forwardRpc(message) {
     method: 'POST',
     headers,
     body: JSON.stringify(message),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(32000),
   });
   const text = await resp.text();
   if (!text) return null;

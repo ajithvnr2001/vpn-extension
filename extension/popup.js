@@ -793,6 +793,10 @@ function render() {
   document.getElementById('chk-agent-enabled').checked = Boolean(ac.enabled);
   document.getElementById('chk-agent-native').checked = Boolean(ac.nativeBridgeEnabled);
   document.getElementById('agent-token-display').value = ac.enabled ? ac.pairingToken || '' : '';
+  const bridgeUrlEl = document.getElementById('agent-bridge-url');
+  if (bridgeUrlEl && document.activeElement !== bridgeUrlEl) {
+    bridgeUrlEl.value = ac.bridgeUrl || 'ws://127.0.0.1:3000/api/agent/ws';
+  }
   document.querySelectorAll('#agent-tier-selector .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tier === (ac.permissionTier || 'standard'));
   });
@@ -1343,6 +1347,22 @@ async function init() {
     if (r.ok) {
       appState = r.state;
       render();
+    }
+  });
+
+  document.getElementById('btn-save-bridge-url').addEventListener('click', async () => {
+    const bridgeUrl = document.getElementById('agent-bridge-url').value.trim();
+    const r = await sendBg({
+      type: 'UPDATE_STATE',
+      patch: { agentControl: { bridgeUrl } },
+    });
+    if (r.ok) {
+      appState = r.state;
+      agentRuntime = r.agentRuntime || null;
+      showToast('Loopback bridge URL saved');
+      render();
+    } else {
+      showToast(r.error || 'Invalid loopback WebSocket URL');
     }
   });
 

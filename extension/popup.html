@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SwiftTunnel Browser v3.0</title>
+    <title>SwiftTunnel Browser v4.0</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div id="app" class="shell">
       <header class="topbar">
-        <div class="brand">SwiftTunnel <span class="ver">v3.0</span></div>
+        <div class="brand">SwiftTunnel <span class="ver">v4.0</span></div>
         <div id="status-label" class="status-text">Standby</div>
       </header>
 
@@ -248,6 +248,10 @@
               <input id="agent-token-display" type="password" readonly class="input" placeholder="Enable to generate pairing token" />
               <button id="btn-copy-agent-token" type="button" class="btn-secondary">Copy</button>
               <button id="btn-rotate-agent-token" type="button" class="btn-ghost">Rotate</button>
+            </div>
+            <div class="search-row">
+              <input id="agent-bridge-url" type="url" class="input" placeholder="ws://127.0.0.1:3000/api/agent/ws" />
+              <button id="btn-save-bridge-url" type="button" class="btn-secondary">Save</button>
             </div>
             <label class="toggle-row">
               <span>Rust Native Messaging Bridge</span>

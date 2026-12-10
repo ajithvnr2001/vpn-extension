@@ -414,10 +414,10 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'swifttunnel-chrome-extension-v3.0.zip';
+      a.download = 'swifttunnel-chrome-extension-v4.0.zip';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-      notify('Downloaded SwiftTunnel v3.0 Chrome Extension + MCP + Rust Core ZIP');
+      notify('Downloaded SwiftTunnel v4.0 Chrome Extension + MCP + Rust Core ZIP');
     } catch {
       notify('Failed to package extension ZIP');
     } finally {
@@ -526,7 +526,7 @@ export default function App() {
               className="inline-flex items-center gap-2 rounded-md bg-[#38BDF8] px-4 py-2 text-xs font-semibold text-[#061A24] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
-              {downloadingZip ? 'Packaging...' : 'Download Extension v3.0'}
+              {downloadingZip ? 'Packaging...' : 'Download Extension v4.0'}
             </button>
           </div>
         </div>

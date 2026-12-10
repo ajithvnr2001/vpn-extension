@@ -397,10 +397,103 @@ export function compilePacScript(cfg) {
   return lines.join('\n') + '\n';
 }
 
+export function evaluateDomainRoute(cfg, rawDomain) {
+  const norm = normalizeDomain(rawDomain);
+  const h = (norm || '').replace(/^\*\./, '').toLowerCase();
+  const matchDomain = (d) => h === d || h.endsWith(`.${d}`);
+
+  const isVpnMode =
+    cfg.connectionMode === 'vpn_only' ||
+    cfg.connectionMode === 'cf_vpn' ||
+    cfg.connectionMode === 'google_vpn';
+
+  const isLan =
+    !h ||
+    !h.includes('.') ||
+    h === 'localhost' ||
+    h.endsWith('.local') ||
+    /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(h);
+
+  if (isKillSwitchTripped(cfg)) {
+    if (cfg.lanBypassEnabled && isLan) {
+      return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'LAN bypass' };
+    }
+    if (matchDomain('nordvpn.com')) {
+      return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'NordVPN control bypass' };
+    }
+    return { routedViaProxy: false, action: 'KILL_SWITCH', proxyHost: '127.0.0.1:1', reason: 'Kill Switch engaged' };
+  }
+
+  if (!cfg.connected || !isVpnMode || (!cfg.defaultHostname && !cfg.defaultProxyHostname)) {
+    return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'VPN standby or DNS-only mode' };
+  }
+
+  if (cfg.lanBypassEnabled && isLan) {
+    return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'LAN bypass' };
+  }
+  if (matchDomain('nordvpn.com')) {
+    return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'NordVPN control bypass' };
+  }
+
+  const defaultProxy = toNordProxyHostname(cfg.defaultHostname || '', cfg.defaultProxyHostname || '');
+  const activeRules = (cfg.focusRules || []).filter((r) => r.enabled);
+  for (const rule of activeRules) {
+    const rNorm = normalizeDomain(rule.domain);
+    if (!rNorm) continue;
+    const clean = rNorm.replace(/^\*\./, '');
+    if (matchDomain(clean)) {
+      if (rule.pinnedHostname || rule.pinnedProxyHostname) {
+        const pinned = toNordProxyHostname(rule.pinnedHostname || '', rule.pinnedProxyHostname || '');
+        return {
+          routedViaProxy: true,
+          action: 'PINNED_PROXY',
+          proxyHost: pinned,
+          countryCode: rule.countryCode || '',
+          reason: `Per-site rule (${rule.countryName || rule.countryCode || 'Pinned'})`,
+        };
+      }
+      if (cfg.siteRoutingMode === 'focus_only') {
+        return {
+          routedViaProxy: true,
+          action: 'DEFAULT_PROXY',
+          proxyHost: defaultProxy,
+          reason: 'Focus rule -> Default VPN tunnel',
+        };
+      }
+    }
+  }
+
+  if (cfg.siteRoutingMode === 'focus_only') {
+    return {
+      routedViaProxy: false,
+      action: 'DIRECT',
+      proxyHost: '',
+      reason: 'Not in Focus List (siteRoutingMode = focus_only)',
+    };
+  }
+
+  if (cfg.siteRoutingMode === 'exclude') {
+    for (const dom of cfg.excludedDomains || []) {
+      const eNorm = normalizeDomain(dom);
+      if (!eNorm) continue;
+      if (matchDomain(eNorm.replace(/^\*\./, ''))) {
+        return { routedViaProxy: false, action: 'DIRECT', proxyHost: '', reason: 'Excluded domain' };
+      }
+    }
+  }
+
+  return {
+    routedViaProxy: true,
+    action: 'DEFAULT_PROXY',
+    proxyHost: defaultProxy,
+    reason: 'Default VPN tunnel',
+  };
+}
+
 export function exportSecretFreeBackup(state) {
   return JSON.stringify(
     {
-      schemaVersion: 2,
+      schemaVersion: 4,
       platform: 'chromium-extension',
       secretsExcluded: true,
       connectionModeId: state.connectionMode,

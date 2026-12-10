@@ -1,5 +1,6 @@
 import {
   compilePacScript,
+  evaluateDomainRoute,
   extractServerNumber,
   isKillSwitchTripped,
   isValidCustomDohUrl,
@@ -321,6 +322,17 @@ async function getState() {
   return merged;
 }
 
+function redactStateForUi(state) {
+  return {
+    ...state,
+    credentials: {
+      verified: Boolean(state.credentials?.verified),
+      maskedUser: state.credentials?.maskedUser || '',
+      hasWireGuardKey: Boolean(state.credentials?.hasWireGuardKey),
+    },
+  };
+}
+
 async function saveState(patch) {
   const current = await getState();
   const next = {
@@ -524,15 +536,19 @@ function mapServer(raw) {
   };
 }
 
-async function fetchRecommendations(countryId) {
+let catalogInFlight = null;
+
+async function fetchRecommendations(countryId, limit = 12) {
   const params = new URLSearchParams({
     'filters[servers_technologies][identifier]': 'proxy_ssl',
-    limit: '12',
+    limit: String(Math.max(1, Math.min(50, limit))),
   });
   if (countryId && countryId > 0) {
     params.set('filters[country_id]', String(countryId));
   }
-  const resp = await fetch(`${NORD_BASE}/servers/recommendations?${params.toString()}`);
+  const resp = await fetch(`${NORD_BASE}/servers/recommendations?${params.toString()}`, {
+    signal: AbortSignal.timeout(12000),
+  });
   if (!resp.ok) throw new Error(`NordVPN API returned ${resp.status}`);
   const data = await resp.json();
   return data.map(mapServer);
@@ -543,14 +559,50 @@ async function fetchCatalog(force = false) {
   if (!force && serverCatalogCache.items.length > 0 && now - serverCatalogCache.fetchedAt < 15 * 60 * 1000) {
     return serverCatalogCache.items;
   }
-  const resp = await fetch(
-    `${NORD_BASE}/servers?limit=16384&filters[servers_technologies][identifier]=proxy_ssl`
-  );
-  if (!resp.ok) throw new Error(`Catalog fetch failed (${resp.status})`);
-  const data = await resp.json();
-  const items = data.map(mapServer);
-  serverCatalogCache = { fetchedAt: now, items };
-  return items;
+  if (!force && catalogInFlight) {
+    return catalogInFlight;
+  }
+  catalogInFlight = (async () => {
+    const resp = await fetch(
+      `${NORD_BASE}/servers?limit=16384&filters[servers_technologies][identifier]=proxy_ssl`,
+      { signal: AbortSignal.timeout(25000) }
+    );
+    if (!resp.ok) throw new Error(`Catalog fetch failed (${resp.status})`);
+    const data = await resp.json();
+    const items = data.map(mapServer);
+    serverCatalogCache = { fetchedAt: Date.now(), items };
+    return items;
+  })();
+  try {
+    return await catalogInFlight;
+  } finally {
+    catalogInFlight = null;
+  }
+}
+
+async function searchServersFast(rawQuery = '', limit = 15) {
+  const q = String(rawQuery || '').trim();
+  const safeLimit = Math.max(1, Math.min(30, Number(limit || 15)));
+  const now = Date.now();
+  if (serverCatalogCache.items.length > 0 && now - serverCatalogCache.fetchedAt < 15 * 60 * 1000) {
+    const matches = searchServers(serverCatalogCache.items, q, safeLimit);
+    return { totalCatalog: serverCatalogCache.items.length, matches };
+  }
+  const hasDigitsOrRange = /#|\d/.test(q) || q.includes('.');
+  if (!q) {
+    const recs = await fetchRecommendations(0, Math.max(20, safeLimit));
+    return { totalCatalog: recs.length, matches: recs.slice(0, safeLimit) };
+  }
+  if (!hasDigitsOrRange) {
+    const country = await resolveCountryInput(q);
+    if (country) {
+      const recs = await fetchRecommendations(country.id, Math.max(20, safeLimit));
+      return { totalCatalog: recs.length, matches: recs.slice(0, safeLimit) };
+    }
+  }
+  const catalog = await fetchCatalog(false);
+  const matches = searchServers(catalog, q, safeLimit);
+  return { totalCatalog: catalog.length, matches };
 }
 
 async function verifyNordToken(token) {
@@ -604,13 +656,36 @@ async function verifyFocusedSiteLive(state, rawDomain) {
   if (!norm) return { ok: false, domain: rawDomain, message: 'Invalid website domain' };
   const cleanHost = norm.replace(/^\*\./, '');
 
-  const isVpn = isVpnConnectionMode(state.connectionMode);
-  if (isVpn && state.transportMode === 'chrome_https_proxy' && !state.credentials?.username) {
+  const route = evaluateDomainRoute(
+    {
+      ...state,
+      defaultHostname: state.activeServer?.hostname || '',
+      defaultProxyHostname: state.activeServer?.proxyHostname || '',
+    },
+    cleanHost
+  );
+
+  if (route.routedViaProxy && state.transportMode === 'chrome_https_proxy' && !state.credentials?.username) {
     return {
       ok: false,
       domain: cleanHost,
       routedViaProxy: false,
+      action: route.action,
+      proxyHost: route.proxyHost,
+      reason: route.reason,
       message: 'NordVPN credentials missing — verify your Access Token in Tools first',
+    };
+  }
+
+  if (route.action === 'KILL_SWITCH') {
+    return {
+      ok: false,
+      domain: cleanHost,
+      routedViaProxy: false,
+      action: 'KILL_SWITCH',
+      proxyHost: '127.0.0.1:1',
+      reason: route.reason,
+      message: 'Blocked by Kill Switch (PROXY 127.0.0.1:1) — reconnect a healthy server or disable Kill Switch',
     };
   }
 
@@ -627,22 +702,17 @@ async function verifyFocusedSiteLive(state, rawDomain) {
     clearTimeout(timer);
     const latencyMs = Math.round(performance.now() - start);
 
-    const matchedRule = (state.focusRules || []).find(
-      (r) => r.enabled && (r.domain === norm || r.domain.replace(/^\*\./, '') === cleanHost)
-    );
-    const assignedProxy = matchedRule?.pinnedProxyHostname
-      ? matchedRule.pinnedProxyHostname
-      : state.activeServer?.proxyHostname || toNordProxyHostname(state.activeServer?.hostname || '');
-
     return {
       ok: true,
       domain: cleanHost,
       latencyMs,
-      routedViaProxy: Boolean(state.connected && isVpn),
-      proxyHost: assignedProxy || 'DIRECT',
-      message: state.connected && isVpn
-        ? `Connected via ${assignedProxy}:89 (${latencyMs}ms)`
-        : `Reachable DIRECT (${latencyMs}ms)`,
+      routedViaProxy: route.routedViaProxy,
+      action: route.action,
+      proxyHost: route.routedViaProxy ? route.proxyHost : 'DIRECT',
+      reason: route.reason,
+      message: route.routedViaProxy
+        ? `Connected via ${route.proxyHost}:89 (${latencyMs}ms · ${route.reason})`
+        : `Reachable DIRECT (${latencyMs}ms · ${route.reason})`,
     };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - start);
@@ -650,7 +720,10 @@ async function verifyFocusedSiteLive(state, rawDomain) {
       ok: false,
       domain: cleanHost,
       latencyMs,
-      routedViaProxy: Boolean(state.connected && isVpn),
+      routedViaProxy: route.routedViaProxy,
+      action: route.action,
+      proxyHost: route.routedViaProxy ? route.proxyHost : 'DIRECT',
+      reason: route.reason,
       message: `Connection failed (${latencyMs}ms): ${err?.message || 'Proxy/TLS or auth error'} — try Hop Lower Load or re-verify token`,
     };
   }
@@ -725,7 +798,7 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
   const clientLabel = meta.clientLabel || 'Agent';
   const transport = meta.transport || 'bridge';
 
-  const deny = async (reason) => {
+  const deny = async (reason, code = 'PERMISSION_DENIED') => {
     const durationMs = Math.max(1, Math.round(performance.now() - t0));
     await appendAgentAudit({
       clientLabel,
@@ -735,28 +808,31 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
       durationMs,
       summary: reason,
     });
-    return { ok: false, error: reason };
+    return { ok: false, code, error: reason };
   };
 
   if (!meta.bypassEnabledGate && !state.agentControl?.enabled) {
-    return deny('Agent Control is disabled in SwiftTunnel -> Tools. Enable Agent Control first.');
+    return deny('Agent Control is disabled in SwiftTunnel -> Tools. Enable Agent Control first.', 'AGENT_DISABLED');
   }
 
   if (meta.requirePairingToken) {
     const expected = state.agentControl?.pairingToken || '';
     if (!expected || !constantTimeEqual(String(meta.pairingToken || ''), expected)) {
-      return deny('Invalid or missing Agent Pairing Token');
+      return deny('Invalid or missing Agent Pairing Token', 'AUTH_ERROR');
     }
   }
 
   const toolDef = AGENT_TOOL_MAP[toolName];
   if (!toolDef) {
-    return deny(`Unknown agent tool "${toolName}"`);
+    return deny(`Unknown agent tool "${toolName}"`, 'UNKNOWN_TOOL');
   }
 
   const activeTier = state.agentControl?.permissionTier || 'standard';
   if (!isTierSufficient(activeTier, toolDef.tier)) {
-    return deny(`Permission denied: "${toolName}" requires "${toolDef.tier}" tier (current: "${activeTier}")`);
+    return deny(
+      `Permission denied: "${toolName}" requires "${toolDef.tier}" tier (current: "${activeTier}")`,
+      'PERMISSION_DENIED'
+    );
   }
 
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
@@ -783,25 +859,43 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
       case 'connect': {
         const nextMode = args.connectionMode || state.connectionMode;
         if (!['vpn_only', 'cf_vpn', 'google_vpn', 'cf_only', 'google_only'].includes(nextMode)) {
-          throw new Error('Invalid connectionMode');
+          throw Object.assign(new Error('Invalid connectionMode'), { code: 'INVALID_INPUT' });
+        }
+        const nextSiteMode = args.siteRoutingMode || state.siteRoutingMode;
+        if (!['focus_only', 'all_traffic', 'exclude'].includes(nextSiteMode)) {
+          throw Object.assign(new Error('siteRoutingMode must be focus_only, all_traffic, or exclude'), {
+            code: 'INVALID_INPUT',
+          });
         }
         const isVpn = isVpnConnectionMode(nextMode);
         if (isVpn && state.transportMode === 'chrome_https_proxy' && !state.credentials?.username) {
-          throw new Error('NordVPN credentials are not verified yet. Open SwiftTunnel -> Tools to verify your token.');
+          throw Object.assign(
+            new Error(
+              'NordVPN credentials are not verified yet. Verify your NordVPN Access Token in SwiftTunnel -> Tools (or via configure_nord_credentials in Full tier).'
+            ),
+            { code: 'CREDENTIALS_REQUIRED' }
+          );
         }
 
         let targetServer = state.activeServer;
         let selectedCountryId = state.selectedCountryId;
 
         if (args.serverQuery) {
-          const catalog = await fetchCatalog(false);
-          const matches = searchServers(catalog, String(args.serverQuery), 5);
-          if (!matches.length) throw new Error(`No NordVPN proxy_ssl server matched "${args.serverQuery}"`);
-          targetServer = matches[0];
+          const fast = await searchServersFast(String(args.serverQuery), 5);
+          if (!fast.matches.length) {
+            throw Object.assign(new Error(`No NordVPN proxy_ssl server matched "${args.serverQuery}"`), {
+              code: 'INVALID_INPUT',
+            });
+          }
+          targetServer = fast.matches[0];
           selectedCountryId = targetServer.countryId;
         } else if (args.country) {
           const country = await resolveCountryInput(args.country);
-          if (!country) throw new Error(`Could not match NordVPN country "${args.country}"`);
+          if (!country) {
+            throw Object.assign(new Error(`Could not match NordVPN country "${args.country}"`), {
+              code: 'INVALID_INPUT',
+            });
+          }
           const recs = await fetchRecommendations(country.id);
           if (!recs.length) throw new Error(`No online proxy_ssl servers in ${country.name}`);
           targetServer = recs[0];
@@ -812,16 +906,61 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
           targetServer = recs[0];
         }
 
+        let nextRules = [...(state.focusRules || [])];
+        if (Array.isArray(args.domains) && args.domains.length > 0) {
+          for (const rawDom of args.domains.slice(0, 25)) {
+            const norm = normalizeDomain(String(rawDom || ''));
+            if (!norm) continue;
+            const pinMeta = targetServer && args.country
+              ? {
+                  countryId: targetServer.countryId,
+                  countryCode: targetServer.countryCode,
+                  countryName: targetServer.countryName,
+                  cityName: targetServer.cityName,
+                  pinnedHostname: targetServer.hostname,
+                  pinnedProxyHostname: targetServer.proxyHostname,
+                  pinnedServerCode: targetServer.serverCode,
+                }
+              : null;
+            const idx = nextRules.findIndex((r) => r.domain === norm);
+            if (idx >= 0) {
+              nextRules[idx] = { ...nextRules[idx], enabled: true, ...(pinMeta || {}) };
+            } else {
+              nextRules.push({
+                id: `site-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                domain: norm,
+                enabled: true,
+                ...(pinMeta || {
+                  countryId: null,
+                  countryCode: '',
+                  countryName: '',
+                  cityName: '',
+                  pinnedHostname: '',
+                  pinnedProxyHostname: '',
+                  pinnedServerCode: '',
+                }),
+              });
+            }
+          }
+        }
+
         const next = await saveState({
           connected: true,
           connectionMode: nextMode,
+          siteRoutingMode: nextSiteMode,
+          focusRules: nextRules,
           selectedCountryId,
           activeServer: targetServer,
           tunnelHealthy: true,
         });
         const applied = await applyProxySettings(next);
+        const routingWarning =
+          isVpn && next.siteRoutingMode === 'focus_only' && (!next.focusRules || next.focusRules.length === 0)
+            ? "siteRoutingMode is 'focus_only' with 0 focusRules — traffic stays DIRECT until you call set_site_rule or set_site_routing_mode('all_traffic')."
+            : undefined;
         result = {
           applied: applied.applied,
+          ...(routingWarning ? { routingWarning } : {}),
           status: sanitizeStateForAgent(next, isKillSwitchTripped),
         };
         summary = `Connected ${targetServer?.name || nextMode}`;
@@ -880,10 +1019,9 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
       }
 
       case 'search_servers': {
-        const catalog = await fetchCatalog(false);
         const limit = Math.max(1, Math.min(30, Number(args.limit || 15)));
-        const matches = searchServers(catalog, String(args.query || ''), limit);
-        result = { totalCatalog: catalog.length, count: matches.length, servers: matches };
+        const { totalCatalog, matches } = await searchServersFast(String(args.query || ''), limit);
+        result = { totalCatalog, count: matches.length, servers: matches };
         summary = `${matches.length} server(s) matched`;
         break;
       }
@@ -892,8 +1030,8 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
         let hosts = Array.isArray(args.proxyHostnames) ? args.proxyHostnames : [];
         let matchedServers = [];
         if (hosts.length === 0) {
-          const catalog = await fetchCatalog(false);
-          matchedServers = searchServers(catalog, String(args.query || ''), 12);
+          const fast = await searchServersFast(String(args.query || ''), 12);
+          matchedServers = fast.matches;
           hosts = matchedServers.map((s) => toNordProxyHostname(s.hostname, s.proxyHostname));
         }
         const pings = await pingNordServersBatch(hosts);
@@ -918,8 +1056,8 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
         if (isVpnConnectionMode(state.connectionMode) && !state.credentials?.username) {
           throw new Error('NordVPN credentials missing — verify token in Tools first.');
         }
-        const catalog = await fetchCatalog(false);
-        const candidates = searchServers(catalog, String(args.query || ''), 12);
+        const fast = await searchServersFast(String(args.query || ''), 12);
+        const candidates = fast.matches;
         if (!candidates.length) throw new Error('No matching NordVPN servers found');
         const pings = await pingNordServersBatch(
           candidates.map((s) => toNordProxyHostname(s.hostname, s.proxyHostname))
@@ -1133,8 +1271,36 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
         break;
       }
 
+      case 'configure_nord_credentials': {
+        const accessToken = typeof args.accessToken === 'string' ? args.accessToken.trim() : '';
+        const username = typeof args.username === 'string' ? args.username.trim() : '';
+        const password = typeof args.password === 'string' ? args.password.trim() : '';
+        let info;
+        if (accessToken) {
+          if (accessToken.length < 16 || accessToken.length > 256) {
+            throw Object.assign(new Error('NordVPN Access Token must be 16–256 characters'), { code: 'INVALID_INPUT' });
+          }
+          info = await verifyNordToken(accessToken);
+        } else if (username && password) {
+          info = await saveManualServiceCredentials(username, password);
+        } else {
+          throw Object.assign(new Error('Provide either accessToken or both username and password'), {
+            code: 'INVALID_INPUT',
+          });
+        }
+        const latest = await getState();
+        result = {
+          verified: true,
+          maskedUser: info.maskedUser,
+          hasWireGuardKey: Boolean(info.hasWireGuardKey),
+          status: sanitizeStateForAgent(latest, isKillSwitchTripped),
+        };
+        summary = `NordVPN credentials verified (${info.maskedUser})`;
+        break;
+      }
+
       default:
-        return deny(`Unhandled tool "${toolName}"`);
+        return deny(`Unhandled tool "${toolName}"`, 'UNKNOWN_TOOL');
     }
 
     const durationMs = Math.max(1, Math.round(performance.now() - t0));
@@ -1150,6 +1316,7 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
   } catch (err) {
     const durationMs = Math.max(1, Math.round(performance.now() - t0));
     const msg = err?.message || String(err);
+    const code = err?.code || 'UPSTREAM_ERROR';
     await appendAgentAudit({
       clientLabel,
       transport,
@@ -1158,7 +1325,7 @@ async function executeAgentTool(toolName, rawArgs = {}, meta = {}) {
       durationMs,
       summary: msg,
     });
-    return { ok: false, tool: toolName, durationMs, error: msg };
+    return { ok: false, code, tool: toolName, durationMs, error: msg };
   }
 }
 
@@ -1219,7 +1386,7 @@ async function connectAgentWs() {
           type: 'register',
           pairingToken: latest.agentControl.pairingToken,
           extensionId: chrome.runtime.id,
-          version: '3.0.0',
+          version: '4.0.0',
           tools: AGENT_TOOLS.map((t) => t.name),
           status: sanitizeStateForAgent(latest, isKillSwitchTripped),
         })
@@ -1364,7 +1531,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       const origin = sender?.url || '';
-      if (!/^https?:\/\/(localhost|127\.0\.0\.1):3000(\/|$)/i.test(origin)) {
+      if (!/^https?:\/\/(localhost|127\.0\.0\.1):(3000|3100)(\/|$)/i.test(origin)) {
         sendResponse({ ok: false, error: 'Unauthorized external origin' });
         return;
       }
@@ -1398,7 +1565,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const state = await getState();
           sendResponse({
             ok: true,
-            state,
+            state: redactStateForUi(state),
             agentRuntime: {
               wsConnected: agentWsConnected,
               wsLastError: agentWsLastError,
@@ -1410,14 +1577,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           break;
         }
         case 'UPDATE_STATE': {
-          const next = await saveState(msg.patch || {});
+          const patch = { ...(msg.patch || {}) };
+          if (patch.agentControl?.bridgeUrl !== undefined) {
+            const candidate = String(patch.agentControl.bridgeUrl || '').trim();
+            if (!isLoopbackBridgeUrl(candidate)) {
+              sendResponse({
+                ok: false,
+                error: 'Bridge URL must be a loopback WebSocket URL (ws://127.0.0.1:<port>/api/agent/ws)',
+              });
+              return;
+            }
+          }
+          const next = await saveState(patch);
           const applied = await applyProxySettings(next);
-          if (msg.patch?.agentControl) {
+          if (patch.agentControl) {
+            if (patch.agentControl.bridgeUrl !== undefined) {
+              closeAgentWs();
+            }
             await syncAgentBridges();
           }
           sendResponse({
             ok: true,
-            state: next,
+            state: redactStateForUi(next),
             applied,
             agentRuntime: {
               wsConnected: agentWsConnected,
@@ -1453,13 +1634,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             tunnelHealthy: wantConnect ? true : current.tunnelHealthy,
           });
           const applied = await applyProxySettings(next);
-          sendResponse({ ok: true, state: next, applied });
+          sendResponse({ ok: true, state: redactStateForUi(next), applied });
           break;
         }
         case 'SEARCH_SERVERS': {
-          const catalog = await fetchCatalog(false);
-          const matches = searchServers(catalog, msg.query || '', 30);
-          sendResponse({ ok: true, matches, total: catalog.length });
+          const { totalCatalog, matches } = await searchServersFast(msg.query || '', 30);
+          sendResponse({ ok: true, matches, total: totalCatalog });
           break;
         }
         case 'GET_RECOMMENDATIONS': {
@@ -1511,7 +1691,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           });
           const next = await saveState({ focusRules: nextRules });
           const applied = await applyProxySettings(next);
-          sendResponse({ ok: true, state: next, applied, server: pickedServer });
+          sendResponse({ ok: true, state: redactStateForUi(next), applied, server: pickedServer });
           break;
         }
         case 'VERIFY_TOKEN': {
@@ -1526,7 +1706,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         case 'CLEAR_TOKEN': {
           const next = await saveState({ credentials: DEFAULT_STATE.credentials });
-          sendResponse({ ok: true, state: next });
+          sendResponse({ ok: true, state: redactStateForUi(next) });
           break;
         }
         case 'VERIFY_FOCUSED_SITE': {
@@ -1539,7 +1719,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const state = await getState();
           const result = await runHeartbeat(state);
           const freshState = await getState();
-          sendResponse({ ok: true, ...result, state: freshState });
+          sendResponse({ ok: true, ...result, state: redactStateForUi(freshState) });
           break;
         }
         case 'GET_HEARTBEAT_HISTORY': {
@@ -1567,7 +1747,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const next = await saveState({ agentControl: { pairingToken: nextToken } });
           closeAgentWs();
           await syncAgentBridges();
-          sendResponse({ ok: true, state: next });
+          sendResponse({ ok: true, state: redactStateForUi(next) });
           break;
         }
         case 'REVOKE_AGENT_ACCESS': {
@@ -1583,7 +1763,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             durationMs: 1,
             summary: 'Agent Access disabled & token rotated',
           });
-          sendResponse({ ok: true, state: next });
+          sendResponse({ ok: true, state: redactStateForUi(next) });
           break;
         }
         case 'RECONNECT_AGENT_BRIDGE': {
@@ -1626,7 +1806,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           });
           const freshState = await getState();
           const log = await loadAgentAudit();
-          sendResponse({ ...res, state: freshState, audit: log });
+          sendResponse({
+            ...res,
+            state: sanitizeStateForAgent(freshState, isKillSwitchTripped),
+            audit: log,
+          });
           break;
         }
         case 'RUN_AGENT_BATCH': {
@@ -1650,7 +1834,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({
             ok: results.every((r) => r.ok),
             results,
-            state: freshState,
+            state: sanitizeStateForAgent(freshState, isKillSwitchTripped),
             audit: log,
           });
           break;
