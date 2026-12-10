@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SwiftTunnel Browser v2.3</title>
+    <title>SwiftTunnel Browser v3.0</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div id="app" class="shell">
       <header class="topbar">
-        <div class="brand">SwiftTunnel <span class="ver">v2.3</span></div>
+        <div class="brand">SwiftTunnel <span class="ver">v3.0</span></div>
         <div id="status-label" class="status-text">Standby</div>
       </header>
 
@@ -228,6 +228,35 @@
               <span>LAN / Localhost Bypass</span>
               <input id="chk-lan" type="checkbox" />
             </label>
+          </div>
+
+          <div class="section agent-card">
+            <div class="subbar-row">
+              <div class="section-label">Agent Access (Claude · ChatGPT · MCP)</div>
+              <span id="agent-bridge-pill" class="hint-line">Off</span>
+            </div>
+            <label class="toggle-row">
+              <span>Enable Agent Control</span>
+              <input id="chk-agent-enabled" type="checkbox" />
+            </label>
+            <div class="seg-row" id="agent-tier-selector">
+              <button data-tier="read_only" class="seg-btn">Read-Only</button>
+              <button data-tier="standard" class="seg-btn">Standard</button>
+              <button data-tier="full" class="seg-btn">Full</button>
+            </div>
+            <div class="search-row">
+              <input id="agent-token-display" type="password" readonly class="input" placeholder="Enable to generate pairing token" />
+              <button id="btn-copy-agent-token" type="button" class="btn-secondary">Copy</button>
+              <button id="btn-rotate-agent-token" type="button" class="btn-ghost">Rotate</button>
+            </div>
+            <label class="toggle-row">
+              <span>Rust Native Messaging Bridge</span>
+              <input id="chk-agent-native" type="checkbox" />
+            </label>
+            <div class="row-actions">
+              <button id="btn-open-agent-tab" type="button" class="btn-cyan-outline">Open Agent Console Tab</button>
+              <button id="btn-revoke-agent" type="button" class="btn-danger-ghost">Revoke &amp; Lock</button>
+            </div>
           </div>
 
           <div class="section">

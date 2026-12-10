@@ -1,12 +1,16 @@
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import path from 'path';
 import tls from 'tls';
 import dns from 'dns/promises';
 import JSZip from 'jszip';
+import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { AGENT_TOOLS, AGENT_TOOL_NAMES, buildOpenApiSpec } from './src/lib/agentSchema';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -330,6 +334,16 @@ const SOURCE_FILE_MAP: Record<string, { label: string; group: 'rust' | 'extensio
     label: 'extension/core/engine.js',
     group: 'extension',
     relPath: 'extension/core/engine.js',
+  },
+  'ext-agent-core': {
+    label: 'extension/core/agent.js',
+    group: 'extension',
+    relPath: 'extension/core/agent.js',
+  },
+  'ext-agent-console': {
+    label: 'extension/agent.js',
+    group: 'extension',
+    relPath: 'extension/agent.js',
   },
 };
 
@@ -865,7 +879,224 @@ async function startServer() {
     res.json({ files });
   });
 
-  // 8. Download Ready-to-Load Chrome MV3 Extension v2.3 + Rust Workspace ZIP (Secret-Free)
+  // 8. Universal Agentic Bridge (WebSocket Pairing + REST + OpenAPI 3.1 + MCP JSON-RPC)
+  interface PairedExtensionSession {
+    ws: WebSocket;
+    pairingToken: string;
+    extensionId: string;
+    version: string;
+    connectedAt: string;
+    lastSeenAt: string;
+    status: Record<string, unknown> | null;
+  }
+
+  let pairedExtension: PairedExtensionSession | null = null;
+  const pendingAgentRequests = new Map<
+    string,
+    {
+      resolve: (val: Record<string, unknown>) => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >();
+
+  function timingSafeTokenMatch(provided: string, expected: string): boolean {
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length === 0 || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function extractBearerToken(req: express.Request): string {
+    const auth = req.header('authorization') || '';
+    const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    return match ? match[1].trim() : '';
+  }
+
+  function invokePairedExtension(
+    tool: string,
+    args: Record<string, unknown>,
+    token: string,
+    clientLabel: string,
+    transport: string
+  ): Promise<Record<string, unknown>> {
+    if (!AGENT_TOOL_NAMES.has(tool)) {
+      return Promise.reject(Object.assign(new Error(`Unknown agent tool: ${tool}`), { statusCode: 400 }));
+    }
+    if (!pairedExtension || pairedExtension.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(
+        Object.assign(
+          new Error('Chrome extension bridge is not connected. Open SwiftTunnel Extension -> Tools -> Enable Agent Control.'),
+          { statusCode: 503 }
+        )
+      );
+    }
+    if (!timingSafeTokenMatch(token, pairedExtension.pairingToken)) {
+      return Promise.reject(Object.assign(new Error('Invalid or missing Agent Pairing Token'), { statusCode: 401 }));
+    }
+
+    const requestId = `req_${crypto.randomUUID()}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingAgentRequests.delete(requestId);
+        reject(Object.assign(new Error(`Extension bridge timeout executing "${tool}"`), { statusCode: 504 }));
+      }, 18000);
+
+      pendingAgentRequests.set(requestId, { resolve, reject, timer });
+      try {
+        pairedExtension!.ws.send(
+          JSON.stringify({
+            type: 'invoke',
+            requestId,
+            tool,
+            args,
+            pairingToken: token,
+            clientLabel,
+            transport,
+          })
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        pendingAgentRequests.delete(requestId);
+        reject(Object.assign(new Error(err instanceof Error ? err.message : 'WebSocket send error'), { statusCode: 502 }));
+      }
+    });
+  }
+
+  app.get('/api/agent/bridge-status', (_req, res) => {
+    const online = Boolean(pairedExtension && pairedExtension.ws.readyState === WebSocket.OPEN);
+    res.json({
+      paired: online,
+      extensionId: online ? pairedExtension!.extensionId : null,
+      version: online ? pairedExtension!.version : null,
+      connectedAt: online ? pairedExtension!.connectedAt : null,
+      lastSeenAt: online ? pairedExtension!.lastSeenAt : null,
+      status: online ? pairedExtension!.status : null,
+      toolsCount: AGENT_TOOLS.length,
+    });
+  });
+
+  app.get('/api/agent/tools', (_req, res) => {
+    res.json({
+      version: '3.0.0',
+      tools: AGENT_TOOLS,
+    });
+  });
+
+  app.get('/api/agent/openapi.json', (req, res) => {
+    const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+    const host = req.header('x-forwarded-host') || req.header('host') || `127.0.0.1:${PORT}`;
+    const baseUrl = process.env.APP_URL || `${proto}://${host}`;
+    res.json(buildOpenApiSpec(baseUrl));
+  });
+
+  app.post('/api/agent/tools/:tool', async (req, res) => {
+    const tool = String(req.params.tool || '');
+    const token = extractBearerToken(req);
+    const clientLabel = String(req.header('x-agent-client') || 'REST / OpenAPI Agent').slice(0, 48);
+    try {
+      const reply = await invokePairedExtension(
+        tool,
+        req.body && typeof req.body === 'object' ? req.body : {},
+        token,
+        clientLabel,
+        'http_rest'
+      );
+      res.status(reply.ok === false ? 403 : 200).json(reply);
+    } catch (err: unknown) {
+      const code = (err as { statusCode?: number })?.statusCode || 500;
+      res.status(code).json({
+        ok: false,
+        tool,
+        error: err instanceof Error ? err.message : 'Agent invocation failed',
+      });
+    }
+  });
+
+  app.post('/api/agent/mcp', async (req, res) => {
+    const msg = req.body;
+    if (!msg || typeof msg !== 'object') {
+      res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+      return;
+    }
+
+    const id = msg.id ?? null;
+    const method = String(msg.method || '');
+
+    if (method === 'notifications/initialized') {
+      res.status(202).json({ jsonrpc: '2.0', result: {} });
+      return;
+    }
+
+    if (method === 'initialize') {
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'swifttunnel-browser', version: '3.0.0' },
+        },
+      });
+      return;
+    }
+
+    if (method === 'tools/list') {
+      res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          tools: AGENT_TOOLS.map((t) => ({
+            name: t.name,
+            description: `[Permission: ${t.tier}] ${t.description}`,
+            inputSchema: t.inputSchema,
+          })),
+        },
+      });
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const token = extractBearerToken(req);
+      const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+      const toolName = String(params.name || '');
+      const toolArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      try {
+        const reply = await invokePairedExtension(toolName, toolArgs, token, 'MCP Client (Claude/Codex)', 'mcp_http');
+        res.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(reply, null, 2) }],
+            isError: reply.ok === false,
+          },
+        });
+      } catch (err: unknown) {
+        res.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'MCP execution error' }),
+              },
+            ],
+            isError: true,
+          },
+        });
+      }
+      return;
+    }
+
+    res.json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
+  });
+
+  // 9. Download Ready-to-Load Chrome MV3 Extension v3.0 + Rust Workspace + MCP Bridge ZIP (Secret-Free)
   app.post('/api/extension/download', async (req, res) => {
     try {
       const zip = new JSZip();
@@ -876,12 +1107,17 @@ async function startServer() {
         'extension/popup.html',
         'extension/popup.css',
         'extension/popup.js',
+        'extension/agent.html',
+        'extension/agent.css',
+        'extension/agent.js',
         'extension/core/engine.js',
+        'extension/core/agent.js',
         'extension/core/d3-lite.js',
         'extension/README.md',
         'extension/icons/icon16.png',
         'extension/icons/icon48.png',
         'extension/icons/icon128.png',
+        'mcp/swifttunnel-mcp.mjs',
         'rust/Cargo.toml',
         'rust/build.sh',
         'rust/crates/swifttunnel-core/Cargo.toml',
@@ -900,7 +1136,7 @@ async function startServer() {
 
       if (req.body && typeof req.body === 'object') {
         const sanitizedPreset = {
-          schemaVersion: 2,
+          schemaVersion: 3,
           platform: 'chromium-extension',
           secretsExcluded: true,
           connectionModeId: req.body.connectionModeId || 'vpn_only',
@@ -923,7 +1159,7 @@ async function startServer() {
       });
 
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="swifttunnel-chrome-extension-v2.3.zip"');
+      res.setHeader('Content-Disposition', 'attachment; filename="swifttunnel-chrome-extension-v3.0.zip"');
       res.send(zipBuf);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build zip package' });
@@ -944,8 +1180,103 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SwiftTunnel Browser v2.3 Workbench listening on http://localhost:${PORT}`);
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  wss.on('connection', (ws) => {
+    let registeredForThisSocket = false;
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'register') {
+        const tok = typeof msg.pairingToken === 'string' ? msg.pairingToken.trim() : '';
+        if (tok.length < 16) {
+          ws.close(1008, 'Invalid pairing token');
+          return;
+        }
+        registeredForThisSocket = true;
+        if (pairedExtension && pairedExtension.ws !== ws) {
+          try {
+            pairedExtension.ws.close(1000, 'Replaced by newer extension session');
+          } catch {
+            // ignore
+          }
+        }
+        const nowIso = new Date().toISOString();
+        pairedExtension = {
+          ws,
+          pairingToken: tok,
+          extensionId: String(msg.extensionId || 'unknown'),
+          version: String(msg.version || '3.0.0'),
+          connectedAt: nowIso,
+          lastSeenAt: nowIso,
+          status: msg.status && typeof msg.status === 'object' ? (msg.status as Record<string, unknown>) : null,
+        };
+        return;
+      }
+
+      if (!registeredForThisSocket || !pairedExtension || pairedExtension.ws !== ws) return;
+      pairedExtension.lastSeenAt = new Date().toISOString();
+
+      if (msg.type === 'status_update' && msg.status && typeof msg.status === 'object') {
+        pairedExtension.status = msg.status as Record<string, unknown>;
+        return;
+      }
+
+      if (msg.type === 'result' && typeof msg.requestId === 'string') {
+        const pending = pendingAgentRequests.get(msg.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          pendingAgentRequests.delete(msg.requestId);
+          pending.resolve(msg);
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      if (pairedExtension && pairedExtension.ws === ws) {
+        pairedExtension = null;
+        for (const [reqId, pending] of pendingAgentRequests.entries()) {
+          clearTimeout(pending.timer);
+          pending.reject(Object.assign(new Error('Extension bridge disconnected mid-request'), { statusCode: 503 }));
+          pendingAgentRequests.delete(reqId);
+        }
+      }
+    });
+  });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    const reqPath = (req.url || '').split('?')[0];
+    if (reqPath !== '/api/agent/ws') {
+      socket.destroy();
+      return;
+    }
+    const origin = String(req.headers.origin || '');
+    const host = String(req.headers.host || '');
+    const isExtensionOrLocal =
+      !origin ||
+      origin.startsWith('chrome-extension://') ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    const isLocalHostHeader = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+
+    if (!isExtensionOrLocal && !isLocalHostHeader) {
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`SwiftTunnel Browser v3.0 Workbench + Agent Bridge listening on http://localhost:${PORT}`);
   });
 }
 

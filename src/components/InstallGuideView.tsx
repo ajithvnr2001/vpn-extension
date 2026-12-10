@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Bot,
   Check,
   Copy,
   Download,
@@ -35,8 +36,9 @@ const DOC_SECTIONS: DocSectionMeta[] = [
   { id: 'multisite', num: '05', title: 'Per-Site Multi-Country', icon: Network },
   { id: 'health', num: '06', title: 'Tunnel Health & Kill Switch', icon: ShieldAlert },
   { id: 'backup', num: '07', title: 'Import / Export Backups', icon: FolderUp },
-  { id: 'rust', num: '08', title: 'Rust WASM & Helper', icon: Terminal },
-  { id: 'troubleshoot', num: '09', title: 'Verify & Troubleshoot', icon: Wrench },
+  { id: 'agentic', num: '08', title: 'Agent Control & Headless', icon: Bot },
+  { id: 'rust', num: '09', title: 'Rust WASM & Helper', icon: Terminal },
+  { id: 'troubleshoot', num: '10', title: 'Verify & Troubleshoot', icon: Wrench },
 ];
 
 function CopyCodeBlock({ code, label }: { code: string; label?: string }) {
@@ -91,16 +93,16 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
         <div className="max-w-2xl space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#38BDF8]">
             <BookOpen className="h-3.5 w-3.5" />
-            <span>SwiftTunnel Browser v2.3 · End-to-End Manual</span>
+            <span>SwiftTunnel Browser v3.0 · End-to-End Manual</span>
           </div>
           <h2 className="text-xl font-semibold tracking-tight text-[#F3F4F6]">
-            Complete Setup, Multi-Country Routing &amp; Operations Guide
+            Complete Setup, Multi-Country Routing &amp; Agent Operations Guide
           </h2>
           <p className="text-sm text-[#9CA3AF]">
             Everything you need to install the Chromium Manifest V3 extension, authenticate with NordVPN, route
-            different websites through different countries simultaneously, use the D3 Heatmap &amp; Routing Map, and
-            enforce the fail-closed Kill Switch. The complete Markdown manual is also bundled inside the ZIP as{' '}
-            <code className="font-mono text-xs text-[#F3F4F6]">extension/README.md</code>.
+            different websites through different countries simultaneously, connect Claude / ChatGPT / MCP agents
+            anywhere, and enforce the fail-closed Kill Switch. The complete Markdown manual is also bundled inside the
+            ZIP as <code className="font-mono text-xs text-[#F3F4F6]">extension/README.md</code>.
           </p>
         </div>
         <button
@@ -109,7 +111,7 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
           className="inline-flex items-center gap-2 rounded-md bg-[#38BDF8] px-5 py-2.5 text-xs font-semibold text-[#061A24] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
         >
           <Download className="h-4 w-4" />
-          {downloading ? 'Packaging ZIP...' : 'Download Extension v2.3 + Docs'}
+          {downloading ? 'Packaging ZIP...' : 'Download Extension v3.0 + Docs'}
         </button>
       </div>
 
@@ -154,7 +156,7 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
               <h3 className="text-base font-semibold text-[#F3F4F6]">
                 01. Install or Upgrade the Chrome Extension (Zero Dependencies)
               </h3>
-              <span className="font-mono text-[11px] text-[#38BDF8]">v2.3.0 · MV3</span>
+                <span className="font-mono text-[11px] text-[#38BDF8]">v3.0.0 · MV3</span>
             </div>
             <p className="text-sm text-[#9CA3AF]">
               Works natively on Chrome, Brave, Edge, Arc, and Vivaldi. All D3 visualizations are bundled locally in{' '}
@@ -166,8 +168,8 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
                 <div className="text-xs font-semibold uppercase tracking-wider text-[#F3F4F6]">Fresh Install</div>
                 <ol className="space-y-2 text-xs leading-relaxed text-[#D1D5DB]">
                   <li>
-                    <strong className="text-[#38BDF8]">1.</strong> Click <strong>Download Extension v2.3</strong> and
-                    unzip <code className="font-mono text-[#F3F4F6]">swifttunnel-chrome-extension-v2.3.zip</code>.
+                    <strong className="text-[#38BDF8]">1.</strong> Click <strong>Download Extension v3.0</strong> and
+                    unzip <code className="font-mono text-[#F3F4F6]">swifttunnel-chrome-extension-v3.0.zip</code>.
                   </li>
                   <li>
                     <strong className="text-[#38BDF8]">2.</strong> Open{' '}
@@ -190,11 +192,11 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
               </div>
               <div className="rounded-md border border-[#242830] bg-[#0B0C0E] p-4 space-y-2.5">
                 <div className="text-xs font-semibold uppercase tracking-wider text-[#F3F4F6]">
-                  Upgrading from v2.0 – v2.2
+                  Upgrading from v2.x
                 </div>
                 <ol className="space-y-2 text-xs leading-relaxed text-[#D1D5DB]">
                   <li>
-                    <strong className="text-[#22C55E]">1.</strong> Extract the new v2.3 ZIP and overwrite your old{' '}
+                    <strong className="text-[#22C55E]">1.</strong> Extract the new v3.0 ZIP and overwrite your old{' '}
                     <code className="font-mono text-[#F3F4F6]">extension/</code> directory (or load the new folder).
                   </li>
                   <li>
@@ -204,7 +206,7 @@ export function InstallGuideView({ onDownloadExtension, downloading }: InstallGu
                   </li>
                   <li>
                     <strong className="text-[#22C55E]">3.</strong> Confirm the card displays version{' '}
-                    <code className="font-mono text-[#22C55E]">2.3.0</code>. Your saved credentials and site rules stay
+                    <code className="font-mono text-[#22C55E]">3.0.0</code>. Your saved credentials and site rules stay
                     intact in Chrome local storage.
                   </li>
                 </ol>
@@ -549,19 +551,112 @@ github.com`}
             </div>
           </section>
 
-          {/* 08. Rust Core & Local Helper */}
+          {/* 08. Universal Agentic Control & Headless Chromium */}
+          <section
+            id="doc-agentic"
+            className="scroll-mt-24 rounded-lg border border-[#242830] bg-[#131518] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-[#F3F4F6]">
+                08. Universal Agentic Control (Claude · ChatGPT · MCP · Headless Chromium)
+              </h3>
+              <span className="font-mono text-[11px] text-[#38BDF8]">18 Unified Tools</span>
+            </div>
+            <p className="text-sm text-[#9CA3AF]">
+              Disabled by default. Toggle <strong>Enable Agent Access</strong> inside the extension{' '}
+              <strong>Tools</strong> tab (or <code className="font-mono text-[#F3F4F6]">extension/agent.html</code>),
+              choose a permission tier (<code className="font-mono text-[#D1D5DB]">read_only</code>,{' '}
+              <code className="font-mono text-[#D1D5DB]">standard</code>, or{' '}
+              <code className="font-mono text-[#D1D5DB]">full</code>), and copy your revocable{' '}
+              <code className="font-mono text-[#38BDF8]">st_agent_*</code> pairing token.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-md border border-[#242830] bg-[#0B0C0E] p-4 space-y-1.5">
+                <div className="text-xs font-semibold text-[#38BDF8]">
+                  A · Claude Desktop / Claude Code / Cursor (MCP)
+                </div>
+                <p className="text-xs leading-relaxed text-[#9CA3AF]">
+                  Connect via HTTP MCP (<code className="font-mono text-[#D1D5DB]">http://127.0.0.1:3000/api/agent/mcp</code>{' '}
+                  with <code className="font-mono text-[#D1D5DB]">Authorization: Bearer &lt;token&gt;</code>) or use the
+                  zero-dependency stdio bridge <code className="font-mono text-[#D1D5DB]">mcp/swifttunnel-mcp.mjs</code>.
+                </p>
+              </div>
+              <div className="rounded-md border border-[#242830] bg-[#0B0C0E] p-4 space-y-1.5">
+                <div className="text-xs font-semibold text-[#22C55E]">
+                  B · ChatGPT Actions / OpenAI SDK / REST
+                </div>
+                <p className="text-xs leading-relaxed text-[#9CA3AF]">
+                  Import the live OpenAPI 3.1 schema at{' '}
+                  <code className="font-mono text-[#D1D5DB]">/api/agent/openapi.json</code> or invoke{' '}
+                  <code className="font-mono text-[#D1D5DB]">POST /api/agent/tools/:tool</code> with your Bearer token.
+                </p>
+              </div>
+              <div className="rounded-md border border-[#242830] bg-[#0B0C0E] p-4 space-y-1.5">
+                <div className="text-xs font-semibold text-[#F59E0B]">
+                  C · Browser Agent Console Tab (agent.html)
+                </div>
+                <p className="text-xs leading-relaxed text-[#9CA3AF]">
+                  Click <strong>Open Agent Console Tab</strong> in <strong>Tools</strong> for accessible controls and a
+                  JSON Batch Command Runner (<code className="font-mono text-[#D1D5DB]">#agent-batch-input</code> +{' '}
+                  <code className="font-mono text-[#D1D5DB]">#btn-run-batch</code>) tailored to Claude in Chrome,
+                  Computer Use, and Playwright.
+                </p>
+              </div>
+              <div className="rounded-md border border-[#242830] bg-[#0B0C0E] p-4 space-y-1.5">
+                <div className="text-xs font-semibold text-[#A855F7]">
+                  D · Pure-Rust Native MCP (127.0.0.1:3939)
+                </div>
+                <p className="text-xs leading-relaxed text-[#9CA3AF]">
+                  Enable <strong>Allow Rust Native Agent Bridge</strong> in <strong>Tools</strong> with{' '}
+                  <code className="font-mono text-[#D1D5DB]">swifttunnel-helper</code> installed to serve MCP directly
+                  from Rust without running Node.js.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-md border border-[#1E3A4C] bg-[#0D161E] p-4 space-y-2.5">
+              <div className="text-xs font-semibold text-[#38BDF8]">
+                Headless Browser Support (Playwright / Puppeteer with --headless=new)
+              </div>
+              <p className="text-xs leading-relaxed text-[#D1D5DB]">
+                Agents running a headless browser <strong>can</strong> route traffic through US or any other NordVPN
+                country, provided they launch full Chromium with{' '}
+                <code className="font-mono text-[#F3F4F6]">--headless=new</code> and a persistent profile directory
+                (standard <code className="font-mono text-[#F3F4F6]">chrome-headless-shell</code> does not load MV3
+                extensions). SwiftTunnel handles <code className="font-mono text-[#F3F4F6]">onAuthRequired</code>{' '}
+                automatically in the background so headless pages never block on proxy login dialogs.
+              </p>
+              <CopyCodeBlock
+                label="Playwright Persistent Headless Chromium + Extension Launch Flags"
+                code={`const context = await chromium.launchPersistentContext('/path/to/profile', {
+  channel: 'chromium',
+  headless: false, // or pass '--headless=new' via args for true headless + extensions
+  args: [
+    '--headless=new',
+    '--disable-extensions-except=/abs/path/to/extension',
+    '--load-extension=/abs/path/to/extension',
+  ],
+});
+// Then either navigate to chrome-extension://<id>/agent.html or call MCP set_site_rule(country: "United States")`}
+              />
+            </div>
+          </section>
+
+          {/* 09. Rust Core & Local Helper */}
           <section
             id="doc-rust"
             className="scroll-mt-24 rounded-lg border border-[#242830] bg-[#131518] p-6 space-y-4"
           >
             <h3 className="text-base font-semibold text-[#F3F4F6]">
-              08. Optional: Build the Rust WASM Core &amp; Native Tokio Helper
+              09. Optional: Build the Rust WASM Core &amp; Native Tokio Helper
             </h3>
             <p className="text-sm text-[#9CA3AF]">
               The extension runs out-of-the-box with zero build tools because{' '}
               <code className="font-mono text-xs text-[#F3F4F6]">extension/core/engine.js</code> mirrors{' '}
               <code className="font-mono text-xs text-[#F3F4F6]">rust/crates/swifttunnel-core/src/lib.rs</code> 1:1.
-              Optionally compile the Rust WASM bundle and native messaging binary for local SOCKS5/WireGuard bridging:
+              Optionally compile the Rust WASM bundle and native messaging binary for local SOCKS5/WireGuard bridging
+              and native MCP (<code className="font-mono text-xs text-[#F3F4F6]">127.0.0.1:3939</code>):
             </p>
             <CopyCodeBlock
               label="Build & Register Native Messaging Host (Linux / macOS)"
@@ -585,13 +680,13 @@ cp native-messaging/com.swifttunnel.helper.json \\
             </p>
           </section>
 
-          {/* 09. Verification & Troubleshooting */}
+          {/* 10. Verification & Troubleshooting */}
           <section
             id="doc-troubleshoot"
             className="scroll-mt-24 rounded-lg border border-[#242830] bg-[#131518] p-6 space-y-4"
           >
             <h3 className="text-base font-semibold text-[#F3F4F6]">
-              09. Live Verification Checklist &amp; Troubleshooting
+              10. Live Verification Checklist &amp; Troubleshooting
             </h3>
             <div className="space-y-3">
               {[
@@ -606,6 +701,14 @@ cp native-messaging/com.swifttunnel.helper.json \\
                 {
                   q: 'Focused website still shows my real ISP IP',
                   a: 'Verify three things: (1) Tunnel tab is Connected, (2) Mode is VPN Only / 1.1.1.1 + VPN / 8.8.8.8 + VPN (not DNS-Only), and (3) Sites tab is on Focus Only or All Websites with the domain enabled. Click Test on the site card to inspect its live PAC decision.',
+                },
+                {
+                  q: 'Agent receives 401 Unauthorized or 503 Extension bridge offline',
+                  a: 'Open the extension Tools tab, confirm Enable Agent Access is ON, copy the current st_agent_* pairing token, and verify the Workbench Agent Hub shows Paired. Click Revoke & Lock anytime to rotate tokens.',
+                },
+                {
+                  q: 'Extension does not load in headless Playwright or Puppeteer',
+                  a: 'Default chrome-headless-shell binaries ignore Chrome extensions. Switch to full Chromium with launchPersistentContext and pass --headless=new along with --load-extension=/path/to/extension.',
                 },
                 {
                   q: 'How to confirm zero DNS or WebRTC leaks',

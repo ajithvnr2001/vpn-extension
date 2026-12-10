@@ -19,11 +19,12 @@ import { ExtensionPopup } from './components/ExtensionPopup';
 import { RouteTesterView } from './components/RouteTesterView';
 import { RustCoreView } from './components/RustCoreView';
 import { InstallGuideView } from './components/InstallGuideView';
+import { AgentHubView } from './components/AgentHubView';
 import { ImportExportModal } from './components/ImportExportModal';
 import { RoutingVisualizationCard } from './components/RoutingVisualizationCard';
 import { TunnelHealthIndicator, useTunnelHeartbeat } from './components/TunnelHealthMonitor';
 
-type WorkbenchView = 'workbench' | 'tester' | 'rust' | 'install';
+type WorkbenchView = 'workbench' | 'agent' | 'tester' | 'rust' | 'install';
 
 const STORAGE_KEY = 'swifttunnel_browser_config_v2';
 
@@ -413,10 +414,10 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'swifttunnel-chrome-extension-v2.3.zip';
+      a.download = 'swifttunnel-chrome-extension-v3.0.zip';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-      notify('Downloaded SwiftTunnel v2.3 Chrome Extension + Rust Core ZIP');
+      notify('Downloaded SwiftTunnel v3.0 Chrome Extension + MCP + Rust Core ZIP');
     } catch {
       notify('Failed to package extension ZIP');
     } finally {
@@ -497,6 +498,7 @@ export default function App() {
             {(
               [
                 { id: 'workbench', label: 'Workbench' },
+                { id: 'agent', label: 'Agent Hub' },
                 { id: 'tester', label: 'Route Tester' },
                 { id: 'rust', label: 'Rust Core' },
                 { id: 'install', label: 'Docs & Guide' },
@@ -524,7 +526,7 @@ export default function App() {
               className="inline-flex items-center gap-2 rounded-md bg-[#38BDF8] px-4 py-2 text-xs font-semibold text-[#061A24] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
-              {downloadingZip ? 'Packaging...' : 'Download Extension v2.3'}
+              {downloadingZip ? 'Packaging...' : 'Download Extension v3.0'}
             </button>
           </div>
         </div>
@@ -534,6 +536,7 @@ export default function App() {
           {(
             [
               { id: 'workbench', label: 'Workbench' },
+              { id: 'agent', label: 'Agent Hub' },
               { id: 'tester', label: 'Route Tester' },
               { id: 'rust', label: 'Rust Core' },
               { id: 'install', label: 'Docs & Guide' },
@@ -894,6 +897,7 @@ export default function App() {
           </div>
         )}
 
+        {view === 'agent' && <AgentHubView />}
         {view === 'tester' && <RouteTesterView state={state} />}
         {view === 'rust' && <RustCoreView />}
         {view === 'install' && (

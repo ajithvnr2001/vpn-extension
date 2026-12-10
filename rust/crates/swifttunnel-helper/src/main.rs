@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 
 /// Chrome Native Messaging protocol messages exchanged between the MV3 extension
 /// service worker and this lightweight Rust local helper binary.
@@ -30,18 +31,43 @@ enum HelperCommand {
         domain: String,
         doh_url: String,
     },
+    /// Persistent Agentic Bridge registration from Chrome connectNative()
+    AgentRegister {
+        pairing_token: String,
+        extension_id: String,
+        status_json: String,
+    },
+    /// Result returned from Chrome background.js for an invoked MCP/agent tool
+    AgentResult {
+        request_id: String,
+        ok: bool,
+        payload_json: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HelperResponse {
     ok: bool,
+    #[serde(rename = "type")]
+    msg_type: String,
     status: String,
     active_socks_port: Option<u16>,
     kill_switch_enabled: bool,
     doh_resolver: String,
     answers: Vec<String>,
     message: String,
+}
+
+#[derive(Debug, Serialize)]
+struct AgentInvokeOutbound {
+    #[serde(rename = "type")]
+    msg_type: String,
+    request_id: String,
+    tool: String,
+    args_json: String,
+    pairing_token: String,
+    client_label: String,
 }
 
 #[derive(Default)]
@@ -52,7 +78,13 @@ struct HelperState {
     active_endpoint: Option<String>,
     tunnel_active: bool,
     kill_switch_enabled: bool,
+    agent_pairing_token: String,
+    agent_extension_id: String,
+    agent_status_json: String,
+    mcp_listener_started: bool,
 }
+
+type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<serde_json::Value>>>>;
 
 fn read_native_message() -> io::Result<Option<String>> {
     let mut len_buf = [0u8; 4];
@@ -72,8 +104,8 @@ fn read_native_message() -> io::Result<Option<String>> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-fn write_native_message(resp: &HelperResponse) -> io::Result<()> {
-    let payload = serde_json::to_vec(resp)?;
+fn write_native_value(val: &serde_json::Value) -> io::Result<()> {
+    let payload = serde_json::to_vec(val)?;
     let len = (payload.len() as u32).to_le_bytes();
     let mut stdout = io::stdout().lock();
     stdout.write_all(&len)?;
@@ -86,6 +118,19 @@ fn is_allowed_doh_url(url: &str) -> bool {
         && !url.contains("localhost")
         && !url.contains("127.0.0.1")
         && !url.contains("169.254.")
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ba = a.as_bytes();
+    let bb = b.as_bytes();
+    if ba.is_empty() || ba.len() != bb.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for i in 0..ba.len() {
+        diff |= ba[i] ^ bb[i];
+    }
+    diff == 0
 }
 
 async fn resolve_doh_a(client: &reqwest::Client, doh_url: &str, domain: &str) -> Vec<String> {
@@ -114,9 +159,6 @@ async fn resolve_doh_a(client: &reqwest::Client, doh_url: &str, domain: &str) ->
         .unwrap_or_default()
 }
 
-/// Minimal SOCKS5 local listener (127.0.0.1) so Chrome PAC scripts can route
-/// per-website traffic cleanly into the Rust helper using `SOCKS5 127.0.0.1:<port>`.
-/// Enforces fail-closed Kill Switch: refuses connections if `kill_switch_enabled && !tunnel_active`.
 async fn spawn_local_socks_listener(port: u16, state: Arc<RwLock<HelperState>>) -> io::Result<()> {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let listener = TcpListener::bind(addr).await?;
@@ -132,7 +174,6 @@ async fn spawn_local_socks_listener(port: u16, state: Arc<RwLock<HelperState>>) 
                 if client.read_exact(&mut methods).await.is_err() {
                     return;
                 }
-                // Respond: SOCKS5, no-auth (loopback-only listener)
                 if client.write_all(&[0x05, 0x00]).await.is_err() {
                     return;
                 }
@@ -167,7 +208,6 @@ async fn spawn_local_socks_listener(port: u16, state: Arc<RwLock<HelperState>>) 
                 }
                 let dst_port = u16::from_be_bytes(port_buf);
 
-                // Rust Kill Switch guard: refuse traffic with 0x02 (not allowed by ruleset) when tunnel is down
                 {
                     let guard = shared.read().await;
                     if guard.kill_switch_enabled && !guard.tunnel_active && !target.ends_with("nordvpn.com") {
@@ -189,6 +229,157 @@ async fn spawn_local_socks_listener(port: u16, state: Arc<RwLock<HelperState>>) 
     Ok(())
 }
 
+/// Loopback-only HTTP + MCP JSON-RPC listener (127.0.0.1:3939) forwarding tool
+/// invocations directly into the open Chrome Native Messaging port.
+async fn spawn_rust_mcp_listener(
+    state: Arc<RwLock<HelperState>>,
+    tx_out: mpsc::UnboundedSender<serde_json::Value>,
+    pending: PendingMap,
+) {
+    let addr: SocketAddr = ([127, 0, 0, 1], 3939).into();
+    let Ok(listener) = TcpListener::bind(addr).await else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut seq: u64 = 0;
+        while let Ok((mut sock, _)) = listener.accept().await {
+            seq += 1;
+            let req_num = seq;
+            let st = Arc::clone(&state);
+            let sender = tx_out.clone();
+            let pend = Arc::clone(&pending);
+
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let Ok(n) = sock.read(&mut buf).await else { return };
+                if n == 0 { return; }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let mut parts = raw.splitn(2, "\r\n\r\n");
+                let head = parts.next().unwrap_or("");
+                let body = parts.next().unwrap_or("").trim();
+
+                let first_line = head.lines().next().unwrap_or("");
+                let mut bearer = String::new();
+                for line in head.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("authorization") {
+                            let val = v.trim();
+                            if val.len() > 7 && val[..7].eq_ignore_ascii_case("bearer ") {
+                                bearer = val[7..].trim().to_string();
+                            }
+                        }
+                    }
+                }
+
+                let (status_line, json_body) = if first_line.starts_with("GET /api/agent/bridge-status") {
+                    let s = st.read().await;
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "paired": !s.agent_pairing_token.is_empty(),
+                            "transport": "rust_native_mcp",
+                            "extensionId": s.agent_extension_id,
+                        }),
+                    )
+                } else if first_line.starts_with("POST /api/agent/mcp") {
+                    let rpc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let id = rpc.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                    let method = rpc.get("method").and_then(|m| m.as_str()).unwrap_or("");
+
+                    if method == "initialize" {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "protocolVersion": "2024-11-05",
+                                    "capabilities": { "tools": {} },
+                                    "serverInfo": { "name": "swifttunnel-rust-native", "version": "3.0.0" }
+                                }
+                            }),
+                        )
+                    } else if method == "tools/call" {
+                        let expected_tok = st.read().await.agent_pairing_token.clone();
+                        if !constant_time_eq(&bearer, &expected_tok) {
+                            (
+                                "401 Unauthorized",
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "error": { "code": -32001, "message": "Invalid Agent Pairing Token" }
+                                }),
+                            )
+                        } else {
+                            let params = rpc.get("params").cloned().unwrap_or_default();
+                            let tool = params.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let args_json = params.get("arguments").map(|v| v.to_string()).unwrap_or_else(|| "{}".to_string());
+                            let req_id = format!("rust_{}", req_num);
+                            let (otx, orx) = oneshot::channel();
+                            pend.lock().await.insert(req_id.clone(), otx);
+
+                            let outbound = AgentInvokeOutbound {
+                                msg_type: "agent_invoke".to_string(),
+                                request_id: req_id.clone(),
+                                tool,
+                                args_json,
+                                pairing_token: bearer,
+                                client_label: "Rust Native MCP".to_string(),
+                            };
+                            let _ = sender.send(serde_json::to_value(outbound).unwrap_or_default());
+
+                            match tokio::time::timeout(std::time::Duration::from_secs(15), orx).await {
+                                Ok(Ok(res)) => (
+                                    "200 OK",
+                                    serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "content": [{ "type": "text", "text": res.to_string() }],
+                                            "isError": !res.get("ok").and_then(|b| b.as_bool()).unwrap_or(false)
+                                        }
+                                    }),
+                                ),
+                                _ => {
+                                    pend.lock().await.remove(&req_id);
+                                    (
+                                        "504 Gateway Timeout",
+                                        serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "error": { "code": -32002, "message": "Extension response timeout" }
+                                        }),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32601, "message": "Use initialize or tools/call" }
+                            }),
+                        )
+                    }
+                } else {
+                    ("404 Not Found", serde_json::json!({ "error": "Not found" }))
+                };
+
+                let payload = json_body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status_line,
+                    payload.len(),
+                    payload
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let state = Arc::new(RwLock::new(HelperState {
@@ -198,31 +389,88 @@ async fn main() {
         active_endpoint: None,
         tunnel_active: false,
         kill_switch_enabled: false,
+        agent_pairing_token: String::new(),
+        agent_extension_id: String::new(),
+        agent_status_json: String::new(),
+        mcp_listener_started: false,
     }));
+    let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(6))
         .build()
         .expect("HTTP client");
 
-    while let Ok(Some(raw)) = read_native_message() {
-        let resp = match serde_json::from_str::<HelperCommand>(&raw) {
+    let (tx_out, mut rx_out) = mpsc::unbounded_channel::<serde_json::Value>();
+    tokio::task::spawn_blocking(move || {
+        while let Some(val) = rx_out.blocking_recv() {
+            if write_native_value(&val).is_err() {
+                break;
+            }
+        }
+    });
+
+    let (tx_in, mut rx_in) = mpsc::unbounded_channel::<String>();
+    tokio::task::spawn_blocking(move || {
+        while let Ok(Some(raw)) = read_native_message() {
+            if tx_in.send(raw).is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(raw) = rx_in.recv().await {
+        match serde_json::from_str::<HelperCommand>(&raw) {
+            Ok(HelperCommand::AgentRegister {
+                pairing_token,
+                extension_id,
+                status_json,
+            }) => {
+                let mut should_start_mcp = false;
+                {
+                    let mut s = state.write().await;
+                    s.agent_pairing_token = pairing_token;
+                    s.agent_extension_id = extension_id;
+                    s.agent_status_json = status_json;
+                    if !s.mcp_listener_started {
+                        s.mcp_listener_started = true;
+                        should_start_mcp = true;
+                    }
+                }
+                if should_start_mcp {
+                    spawn_rust_mcp_listener(Arc::clone(&state), tx_out.clone(), Arc::clone(&pending)).await;
+                }
+            }
+            Ok(HelperCommand::AgentResult {
+                request_id,
+                ok,
+                payload_json,
+            }) => {
+                if let Some(waiter) = pending.lock().await.remove(&request_id) {
+                    let parsed = serde_json::from_str::<serde_json::Value>(&payload_json)
+                        .unwrap_or_else(|_| serde_json::json!({ "ok": ok, "raw": payload_json }));
+                    let _ = waiter.send(parsed);
+                }
+            }
             Ok(HelperCommand::Ping) => {
                 let s = state.read().await;
-                HelperResponse {
+                let resp = HelperResponse {
                     ok: true,
+                    msg_type: "reply".to_string(),
                     status: "ready".to_string(),
                     active_socks_port: s.active_socks_port,
                     kill_switch_enabled: s.kill_switch_enabled,
                     doh_resolver: s.doh_url.clone(),
                     answers: vec![],
-                    message: "SwiftTunnel Rust Helper online".to_string(),
-                }
+                    message: "SwiftTunnel Rust Helper v3.0 online".to_string(),
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
             Ok(HelperCommand::ConfigureDns { preset, doh_url }) => {
-                if !is_allowed_doh_url(&doh_url) {
+                let resp = if !is_allowed_doh_url(&doh_url) {
                     let s = state.read().await;
                     HelperResponse {
                         ok: false,
+                        msg_type: "reply".to_string(),
                         status: "rejected".to_string(),
                         active_socks_port: s.active_socks_port,
                         kill_switch_enabled: s.kill_switch_enabled,
@@ -236,6 +484,7 @@ async fn main() {
                     s.doh_url = doh_url.clone();
                     HelperResponse {
                         ok: true,
+                        msg_type: "reply".to_string(),
                         status: "dns_updated".to_string(),
                         active_socks_port: s.active_socks_port,
                         kill_switch_enabled: s.kill_switch_enabled,
@@ -243,7 +492,8 @@ async fn main() {
                         answers: vec![],
                         message: "DoH resolver configured".to_string(),
                     }
-                }
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
             Ok(HelperCommand::StartTunnel {
                 hostname,
@@ -259,23 +509,26 @@ async fn main() {
                     s.active_endpoint = Some(format!("{}:51820", station_ip));
                     s.tunnel_active = true;
                 }
-                HelperResponse {
+                let resp = HelperResponse {
                     ok: bound,
+                    msg_type: "reply".to_string(),
                     status: if bound { "connected" } else { "bind_error" }.to_string(),
                     active_socks_port: s.active_socks_port,
                     kill_switch_enabled: s.kill_switch_enabled,
                     doh_resolver: s.doh_url.clone(),
                     answers: vec![],
                     message: format!("Tunnel bridge bound for {} ({})", hostname, station_ip),
-                }
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
             Ok(HelperCommand::StopTunnel) => {
                 let mut s = state.write().await;
                 s.active_socks_port = None;
                 s.active_endpoint = None;
                 s.tunnel_active = false;
-                HelperResponse {
+                let resp = HelperResponse {
                     ok: true,
+                    msg_type: "reply".to_string(),
                     status: if s.kill_switch_enabled {
                         "kill_switch_blocked"
                     } else {
@@ -286,19 +539,16 @@ async fn main() {
                     kill_switch_enabled: s.kill_switch_enabled,
                     doh_resolver: s.doh_url.clone(),
                     answers: vec![],
-                    message: if s.kill_switch_enabled {
-                        "Tunnel stopped — Kill Switch blocking all non-control traffic"
-                    } else {
-                        "Local tunnel stopped"
-                    }
-                    .to_string(),
-                }
+                    message: "Local tunnel stopped".to_string(),
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
             Ok(HelperCommand::SetKillSwitch { enabled }) => {
                 let mut s = state.write().await;
                 s.kill_switch_enabled = enabled;
-                HelperResponse {
+                let resp = HelperResponse {
                     ok: true,
+                    msg_type: "reply".to_string(),
                     status: if enabled { "kill_switch_armed" } else { "kill_switch_off" }.to_string(),
                     active_socks_port: s.active_socks_port,
                     kill_switch_enabled: s.kill_switch_enabled,
@@ -310,33 +560,37 @@ async fn main() {
                         "Rust helper Kill Switch disabled"
                     }
                     .to_string(),
-                }
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
             Ok(HelperCommand::DohLookup { domain, doh_url }) => {
                 let answers = resolve_doh_a(&http, &doh_url, &domain).await;
                 let s = state.read().await;
-                HelperResponse {
+                let resp = HelperResponse {
                     ok: !answers.is_empty(),
+                    msg_type: "reply".to_string(),
                     status: "resolved".to_string(),
                     active_socks_port: s.active_socks_port,
                     kill_switch_enabled: s.kill_switch_enabled,
                     doh_resolver: doh_url,
                     answers,
                     message: format!("DoH lookup complete for {}", domain),
-                }
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
             }
-            Err(err) => HelperResponse {
-                ok: false,
-                status: "invalid_command".to_string(),
-                active_socks_port: None,
-                kill_switch_enabled: false,
-                doh_resolver: String::new(),
-                answers: vec![],
-                message: format!("Failed to parse command: {}", err),
-            },
-        };
-        if write_native_message(&resp).is_err() {
-            break;
+            Err(err) => {
+                let resp = HelperResponse {
+                    ok: false,
+                    msg_type: "reply".to_string(),
+                    status: "invalid_command".to_string(),
+                    active_socks_port: None,
+                    kill_switch_enabled: false,
+                    doh_resolver: String::new(),
+                    answers: vec![],
+                    message: format!("Failed to parse command: {}", err),
+                };
+                let _ = tx_out.send(serde_json::to_value(resp).unwrap_or_default());
+            }
         }
     }
 }

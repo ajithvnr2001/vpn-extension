@@ -9,6 +9,7 @@ import {
 } from './core/engine.js';
 
 let appState = null;
+let agentRuntime = null;
 let countriesList = [];
 let countriesLoading = false;
 let currentServers = [];
@@ -787,6 +788,30 @@ function render() {
     ? `Verified (${appState.credentials.maskedUser}) · Proxy SSL Ready`
     : 'Not verified — add NordVPN Token or Service Credentials below';
 
+  // Agent Control card
+  const ac = appState.agentControl || {};
+  document.getElementById('chk-agent-enabled').checked = Boolean(ac.enabled);
+  document.getElementById('chk-agent-native').checked = Boolean(ac.nativeBridgeEnabled);
+  document.getElementById('agent-token-display').value = ac.enabled ? ac.pairingToken || '' : '';
+  document.querySelectorAll('#agent-tier-selector .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tier === (ac.permissionTier || 'standard'));
+  });
+  const pill = document.getElementById('agent-bridge-pill');
+  if (!ac.enabled) {
+    pill.textContent = 'Disabled';
+    pill.style.color = '#9CA3AF';
+  } else if (agentRuntime?.wsConnected || agentRuntime?.nativeConnected) {
+    pill.textContent = agentRuntime.wsConnected && agentRuntime.nativeConnected
+      ? 'Paired (WS + Rust)'
+      : agentRuntime.wsConnected
+        ? 'Paired (Local Bridge)'
+        : 'Paired (Rust Native)';
+    pill.style.color = '#22C55E';
+  } else {
+    pill.textContent = 'Armed (Local Tab Ready)';
+    pill.style.color = '#38BDF8';
+  }
+
   renderHealthUI();
   renderSiteList();
   renderRoutingMap();
@@ -972,6 +997,7 @@ async function init() {
   }
   if (res.ok) {
     appState = res.state;
+    agentRuntime = res.agentRuntime || null;
     render();
     if (appState.connected) {
       triggerHeartbeat();
@@ -1260,6 +1286,77 @@ async function init() {
   document.getElementById('chk-lan').addEventListener('change', async (e) => {
     const r = await sendBg({ type: 'UPDATE_STATE', patch: { lanBypassEnabled: e.target.checked } });
     if (r.ok) appState = r.state;
+  });
+
+  // Agent Control handlers
+  document.getElementById('chk-agent-enabled').addEventListener('change', async (e) => {
+    const r = await sendBg({
+      type: 'UPDATE_STATE',
+      patch: { agentControl: { enabled: e.target.checked } },
+    });
+    if (r.ok) {
+      appState = r.state;
+      agentRuntime = r.agentRuntime || null;
+      render();
+    }
+  });
+
+  document.getElementById('chk-agent-native').addEventListener('change', async (e) => {
+    const r = await sendBg({
+      type: 'UPDATE_STATE',
+      patch: { agentControl: { nativeBridgeEnabled: e.target.checked } },
+    });
+    if (r.ok) {
+      appState = r.state;
+      agentRuntime = r.agentRuntime || null;
+      render();
+    }
+  });
+
+  document.querySelectorAll('#agent-tier-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const r = await sendBg({
+        type: 'UPDATE_STATE',
+        patch: { agentControl: { permissionTier: btn.dataset.tier } },
+      });
+      if (r.ok) {
+        appState = r.state;
+        agentRuntime = r.agentRuntime || null;
+        render();
+      }
+    });
+  });
+
+  document.getElementById('btn-copy-agent-token').addEventListener('click', async (e) => {
+    const tok = appState?.agentControl?.pairingToken || '';
+    if (!tok) return;
+    await navigator.clipboard.writeText(tok);
+    const btn = e.currentTarget;
+    btn.textContent = 'Copied';
+    setTimeout(() => {
+      btn.textContent = 'Copy';
+    }, 1200);
+  });
+
+  document.getElementById('btn-rotate-agent-token').addEventListener('click', async () => {
+    const r = await sendBg({ type: 'ROTATE_AGENT_TOKEN' });
+    if (r.ok) {
+      appState = r.state;
+      render();
+    }
+  });
+
+  document.getElementById('btn-revoke-agent').addEventListener('click', async () => {
+    const r = await sendBg({ type: 'REVOKE_AGENT_ACCESS' });
+    if (r.ok) {
+      appState = r.state;
+      agentRuntime = null;
+      render();
+    }
+  });
+
+  document.getElementById('btn-open-agent-tab').addEventListener('click', async () => {
+    await sendBg({ type: 'OPEN_AGENT_TAB' });
   });
 
   document.getElementById('btn-leak-check').addEventListener('click', async () => {

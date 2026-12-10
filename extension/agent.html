@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SwiftTunnel v3.0 — Browser Agent Console</title>
+    <link rel="stylesheet" href="agent.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="header">
+        <div class="header-left">
+          <div class="brand">SwiftTunnel <span class="ver">v3.0</span></div>
+          <span class="sep">·</span>
+          <span class="subtitle">Browser Agent Console (Claude · ChatGPT · Playwright · MCP)</span>
+        </div>
+        <div class="header-right">
+          <span id="agent-status-text" class="status-meta">Loading...</span>
+          <button id="btn-refresh" type="button" class="btn-secondary" data-agent-action="refresh">Refresh</button>
+          <button id="btn-revoke" type="button" class="btn-danger" data-agent-action="revoke">Revoke &amp; Lock</button>
+        </div>
+      </header>
+
+      <div id="agent-alert" class="alert hidden" role="alert"></div>
+
+      <!-- Status Summary Strip -->
+      <section class="grid-4" aria-label="VPN and Bridge Status">
+        <div class="card">
+          <div class="card-label">VPN State</div>
+          <div id="sum-vpn" class="card-val">—</div>
+          <div id="sum-server" class="card-sub">—</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Routing &amp; DoH</div>
+          <div id="sum-mode" class="card-val">—</div>
+          <div id="sum-doh" class="card-sub">—</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Site Rules &amp; Kill Switch</div>
+          <div id="sum-sites" class="card-val">—</div>
+          <div id="sum-ks" class="card-sub">—</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Agent Bridge</div>
+          <div id="sum-bridge" class="card-val">—</div>
+          <div id="sum-ext-id" class="card-sub">—</div>
+        </div>
+      </section>
+
+      <div class="grid-2">
+        <!-- Left Column: Visual Controls for Browser DOM/Computer-Use Agents -->
+        <div class="col">
+          <section class="panel" aria-label="Quick VPN Controls">
+            <div class="panel-head">
+              <h2>01. Connect &amp; Switch Country</h2>
+              <span class="hint">Stable DOM controls for browser agents</span>
+            </div>
+            <div class="row">
+              <input
+                id="inp-country"
+                type="text"
+                class="input"
+                aria-label="Target country or server query"
+                placeholder="Country or #code (e.g. United States, India, #5645)"
+              />
+              <button id="btn-connect" type="button" class="btn-primary" data-agent-action="connect">
+                Connect VPN
+              </button>
+              <button id="btn-disconnect" type="button" class="btn-secondary" data-agent-action="disconnect">
+                Disconnect
+              </button>
+              <button id="btn-hop" type="button" class="btn-secondary" data-agent-action="hop">
+                Hop Node
+              </button>
+            </div>
+            <div class="row wrap">
+              <button type="button" class="btn-ghost quick-country" data-country="United States">Connect US</button>
+              <button type="button" class="btn-ghost quick-country" data-country="India">Connect India</button>
+              <button type="button" class="btn-ghost quick-country" data-country="United Kingdom">Connect UK</button>
+              <button type="button" class="btn-ghost quick-country" data-country="Japan">Connect Japan</button>
+              <button id="btn-connect-fastest" type="button" class="btn-emerald" data-agent-action="connect_fastest">
+                Connect Fastest Node
+              </button>
+            </div>
+            <div class="row">
+              <label class="inline-label" for="sel-conn-mode">Mode</label>
+              <select id="sel-conn-mode" class="input" aria-label="Connection mode">
+                <option value="vpn_only">VPN Only (No DNS Override)</option>
+                <option value="cf_vpn">1.1.1.1 + VPN</option>
+                <option value="google_vpn">8.8.8.8 + VPN</option>
+                <option value="cf_only">1.1.1.1 Only (Direct)</option>
+                <option value="google_only">8.8.8.8 Only (Direct)</option>
+              </select>
+              <label class="inline-label" for="sel-site-mode">Sites</label>
+              <select id="sel-site-mode" class="input" aria-label="Website routing mode">
+                <option value="focus_only">Focus Only</option>
+                <option value="all_traffic">All Websites</option>
+                <option value="exclude">Exclude List</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="panel" aria-label="Per-Site Multi-Country Routing">
+            <div class="panel-head">
+              <h2>02. Per-Site Multi-Country Rules</h2>
+              <button id="btn-focus-tab" type="button" class="btn-ghost" data-agent-action="focus_active_tab">
+                Focus Active Tab
+              </button>
+            </div>
+            <div class="row">
+              <input
+                id="inp-site-domain"
+                type="text"
+                class="input"
+                aria-label="Website domain"
+                placeholder="Domain (e.g. ipinfo.io or ifconfig.me)"
+              />
+              <input
+                id="inp-site-country"
+                type="text"
+                class="input"
+                aria-label="Exit country for site"
+                placeholder="Country (US, India, or blank for default)"
+              />
+              <button id="btn-add-site-rule" type="button" class="btn-primary" data-agent-action="set_site_rule">
+                Apply Rule
+              </button>
+            </div>
+            <div id="site-rules-list" class="site-list"></div>
+            <div class="row wrap">
+              <button id="btn-verify-first" type="button" class="btn-secondary" data-agent-action="verify_site">
+                Verify Selected Site
+              </button>
+              <button id="btn-heartbeat" type="button" class="btn-secondary" data-agent-action="run_heartbeat">
+                Run Heartbeat
+              </button>
+              <button id="btn-leak" type="button" class="btn-secondary" data-agent-action="run_leak_check">
+                Run Leak Check
+              </button>
+            </div>
+          </section>
+
+          <section class="panel" aria-label="Agent Pairing & Guardrails">
+            <div class="panel-head">
+              <h2>03. Pairing Token &amp; Permission Guardrails</h2>
+              <button id="btn-reconnect-bridge" type="button" class="btn-ghost">Reconnect Bridge</button>
+            </div>
+            <div class="row">
+              <label class="toggle">
+                <input id="chk-agent-enable" type="checkbox" />
+                <span>Agent Control Enabled</span>
+              </label>
+              <select id="sel-tier" class="input" aria-label="Agent permission tier">
+                <option value="read_only">Tier: Read-Only</option>
+                <option value="standard">Tier: Standard Routing (Recommended)</option>
+                <option value="full">Tier: Full Control (Includes Kill Switch &amp; Custom DoH)</option>
+              </select>
+            </div>
+            <div class="row">
+              <input id="inp-pairing-token" type="password" readonly class="input mono" aria-label="Agent pairing token" />
+              <button id="btn-toggle-token-vis" type="button" class="btn-ghost">Show</button>
+              <button id="btn-copy-token" type="button" class="btn-secondary">Copy Token</button>
+              <button id="btn-rotate-token" type="button" class="btn-ghost">Rotate</button>
+            </div>
+            <div class="row">
+              <label class="toggle">
+                <input id="chk-native-bridge" type="checkbox" />
+                <span>Rust Native Messaging Bridge</span>
+              </label>
+              <button id="btn-copy-prompt" type="button" class="btn-ghost">Copy Agent Instruction Prompt</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Right Column: Structured JSON Command Runner & Live Audit Log -->
+        <div class="col">
+          <section class="panel" aria-label="Structured JSON Agent Command Runner">
+            <div class="panel-head">
+              <h2>04. JSON Command &amp; Batch Runner</h2>
+              <span class="hint">Single tool or sequential workflow array</span>
+            </div>
+            <div class="row wrap">
+              <button type="button" class="btn-ghost preset-btn" data-preset="status">Sample: Status</button>
+              <button type="button" class="btn-ghost preset-btn" data-preset="multi">Sample: Site 1 US + Site 2 India</button>
+              <button type="button" class="btn-ghost preset-btn" data-preset="fastest">Sample: Ping &amp; Fastest</button>
+              <button type="button" class="btn-ghost preset-btn" data-preset="verify">Sample: Heartbeat + Leak Check</button>
+            </div>
+            <textarea
+              id="agent-batch-input"
+              class="textarea mono"
+              rows="8"
+              aria-label="Agent JSON command input"
+              spellcheck="false"
+            ></textarea>
+            <div class="row between">
+              <span id="batch-meta" class="hint">Ready · respects active permission tier</span>
+              <button id="btn-run-batch" type="button" class="btn-primary" data-agent-action="run_json_batch">
+                Execute JSON Command
+              </button>
+            </div>
+            <pre id="agent-batch-output" class="output mono" aria-live="polite">Execute a command or use any control on the left to inspect structured JSON output.</pre>
+          </section>
+
+          <section class="panel" aria-label="Live Agent Audit Log">
+            <div class="panel-head">
+              <h2>05. Live Agent Audit Log</h2>
+              <span class="hint">Last 30 tool calls across MCP, REST &amp; Console</span>
+            </div>
+            <div class="table-wrap">
+              <table class="audit-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Client</th>
+                    <th>Tool</th>
+                    <th>Result</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="agent-audit-body">
+                  <tr>
+                    <td colspan="5" class="empty">No agent calls recorded yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="agent.js"></script>
+  </body>
+</html>
